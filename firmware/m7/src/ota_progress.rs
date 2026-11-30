@@ -14,6 +14,42 @@ pub fn can_feed(
     confirmed && authenticated && services_healthy && ipc_fresh
 }
 
+/// Tracks a confirmation attempt without cancelling an issued NOR operation.
+#[derive(Clone, Copy)]
+pub struct Confirmation {
+    deadline_ms: u64,
+    issued: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfirmationOutcome {
+    Confirmed,
+    DurableLate,
+    Uncertain,
+    NotIssued,
+}
+impl Confirmation {
+    pub fn admit(now: u64, deadline_ms: u64) -> Option<Self> {
+        (deadline_ms.saturating_sub(now) >= crate::wifi_lifecycle::CONFIRM_MS).then_some(Self {
+            deadline_ms,
+            issued: false,
+        })
+    }
+    pub fn before_operation(self, now: u64) -> bool {
+        now < self.deadline_ms
+    }
+    pub fn mutation_issued(&mut self) {
+        self.issued = true;
+    }
+    pub fn finish(self, now: u64, verified: bool) -> ConfirmationOutcome {
+        match (verified, self.before_operation(now), self.issued) {
+            (true, true, _) => ConfirmationOutcome::Confirmed,
+            (true, false, _) => ConfirmationOutcome::DurableLate,
+            (false, _, true) => ConfirmationOutcome::Uncertain,
+            (false, _, false) => ConfirmationOutcome::NotIssued,
+        }
+    }
+}
+
 /// Each completed block permits one health recheck, not an unconditional feed.
 pub fn blocks(range: Range<usize>) -> impl Iterator<Item = Range<usize>> {
     let end = range.end;
@@ -28,6 +64,47 @@ mod tests {
     use crate::network_bus::Bus;
     use shared::protocol::{Event, Message};
 
+    #[test]
+    fn confirmation_requires_reserve_not_just_readiness_before_deadline() {
+        assert!(Confirmation::admit(18_000, 20_000).is_some());
+        assert!(Confirmation::admit(18_001, 20_000).is_none());
+        assert!(Confirmation::admit(19_999, 20_000).is_none());
+        assert!(Confirmation::admit(20_001, 20_000).is_none());
+    }
+    #[test]
+    fn delayed_issued_nor_finishes_without_feeding_or_a_false_rollback_claim() {
+        let mut attempt = Confirmation::admit(18_000, 20_000).unwrap();
+        assert!(attempt.before_operation(19_999));
+        attempt.mutation_issued();
+        // A previously issued commit is polled to completion, not dropped when
+        // startup expires. Until readback proves it, durability is uncertain.
+        let durable_record = [0x44; 128];
+        let flash = durable_record; // Model bounded NOR completion at 20_010.
+        assert!(!attempt.before_operation(20_010));
+        assert_eq!(
+            attempt.finish(20_010, false),
+            ConfirmationOutcome::Uncertain
+        );
+        assert_eq!(
+            attempt.finish(20_010, flash == durable_record),
+            ConfirmationOutcome::DurableLate
+        );
+        assert!(!can_feed(false, true, true, true));
+        assert_eq!(attempt.finish(19_999, true), ConfirmationOutcome::Confirmed);
+        assert_eq!(
+            attempt.finish(20_000, true),
+            ConfirmationOutcome::DurableLate
+        );
+    }
+    #[test]
+    fn deadline_before_mutation_stops_work_without_claiming_flash_is_unconfirmed() {
+        let attempt = Confirmation::admit(18_000, 20_000).unwrap();
+        assert!(!attempt.before_operation(20_000));
+        assert_eq!(
+            attempt.finish(20_000, false),
+            ConfirmationOutcome::NotIssued
+        );
+    }
     #[test]
     fn progress_does_not_replace_confirmation_or_any_health_input() {
         for bits in 0..16 {

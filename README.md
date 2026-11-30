@@ -14,8 +14,8 @@ completed USB transfers—without an Internet connection.
 - **Read files** — browse a FAT32 drive’s root and download files, read-only.
 - **Bridge input** — explicitly forward supported boot-keyboard and mouse input
   to a computer over USB-C. Forwarding is off by default.
-- **Stay local** — use the browser dashboard over the board’s Wi-Fi access point,
-  with USB-C serial diagnostics alongside it.
+- **Stay local** — use the dashboard on your Wi-Fi network or the board’s setup
+  access point, with USB-C serial diagnostics alongside it.
 
 ## Use it
 
@@ -26,9 +26,14 @@ With compatible firmware and dashboard assets installed:
 3. Plug a supported peripheral into **USB-A**, then select **Start**.
 4. Explore the dashboard. Select **Stop** to turn off USB-A power.
 
+In **Wi-Fi**, save a network for future boots. GigaUSB tries it first and falls
+back to its setup AP if connection fails; find its station IP through USB-C status
+or your router. Wi-Fi handoff and persistence remain hardware-unqualified.
+
 Disconnecting the dashboard does not stop the host. **Never connect the USB-A
 host port to another computer.** The open Wi-Fi network and HTTP interface are
-for trusted environments; traces and exports can contain sensitive input.
+for trusted environments, including access from your LAN. Saved Wi-Fi credentials
+are not encrypted; traces and exports can contain sensitive input.
 
 ## Know the limits
 

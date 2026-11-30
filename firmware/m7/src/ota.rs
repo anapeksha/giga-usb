@@ -11,7 +11,7 @@ use m7::{
     ota_journal_plan::{Mutation, Plan},
     ota_manifest::{self as layout, Manifest},
     ota_nor::{Error, Nor},
-    ota_progress::can_feed,
+    ota_progress::{Confirmation, READ_QUANTUM, can_feed},
     ota_state::PHYSICAL_SIZE,
 };
 use sha2::{Digest, Sha256};
@@ -32,10 +32,14 @@ struct HealthPulse<'a> {
     delivery: &'a Delivery,
     confirmed: Cell<bool>,
     next_ping: Cell<u64>,
+    confirmation: Cell<Option<Confirmation>>,
 }
 
 impl HealthPulse<'_> {
     fn heartbeat(&self) {
+        if self.confirmation.get().is_some() {
+            return;
+        }
         let now = Instant::now().as_millis();
         if now >= self.next_ping.get() {
             let nonce = now as u32;
@@ -46,6 +50,37 @@ impl HealthPulse<'_> {
                 self.next_ping.set(now.saturating_add(1000));
             }
         }
+    }
+    fn boundary(&self) -> Result<(), Error> {
+        if self
+            .confirmation
+            .get()
+            .is_some_and(|c| !c.before_operation(Instant::now().as_millis()))
+        {
+            return Err(Error::Timeout);
+        }
+        Ok(())
+    }
+    fn mutation_issued(&self) {
+        if let Some(mut confirmation) = self.confirmation.get() {
+            confirmation.mutation_issued();
+            self.confirmation.set(Some(confirmation));
+        }
+    }
+    async fn read(&self, address: u32, bytes: &mut [u8]) -> Result<(), Error> {
+        for (index, chunk) in bytes.chunks_mut(READ_QUANTUM).enumerate() {
+            self.boundary()?;
+            {
+                let mut owner = self.assets.flash.lock().await;
+                self.boundary()?;
+                owner
+                    .as_mut()
+                    .ok_or(Error::Identity)?
+                    .read(address + (index * READ_QUANTUM) as u32, chunk)?;
+            }
+            embassy_futures::yield_now().await;
+        }
+        Ok(())
     }
     fn authenticated(&self) -> bool {
         self.assets
@@ -62,7 +97,7 @@ impl HealthPulse<'_> {
     fn progress(&self) {
         self.heartbeat();
         if can_feed(
-            self.confirmed.get(),
+            self.confirmed.get() && self.confirmation.get().is_none(),
             self.authenticated(),
             self.bus.boot_healthy(),
             self.bus.ipc_healthy(Instant::now().as_millis()),
@@ -89,15 +124,18 @@ async fn ready(nor: &mut Nor<Flash>, pulse: &HealthPulse<'_>) -> Result<(), Erro
 
 async fn erase(pulse: &HealthPulse<'_>, address: u32) -> Result<(), Error> {
     let assets = pulse.assets;
+    pulse.boundary()?;
     {
         let mut owner = assets.flash.lock().await;
+        pulse.boundary()?;
         let nor = owner.as_mut().ok_or(Error::Identity)?;
+        pulse.mutation_issued();
         nor.start_erase(address)?;
         ready(nor, pulse).await?;
     }
     let mut bytes = [0; 256];
     for offset in (0..4096).step_by(256) {
-        assets.read(address + offset, &mut bytes).await?;
+        pulse.read(address + offset, &mut bytes).await?;
         if bytes.iter().any(|b| *b != 0xff) {
             return Err(Error::Verify);
         }
@@ -110,16 +148,19 @@ async fn program(pulse: &HealthPulse<'_>, address: u32, bytes: &[u8]) -> Result<
     let assets = pulse.assets;
     let mut offset = 0;
     while offset < bytes.len() {
+        pulse.boundary()?;
         let address = address + offset as u32;
         let size = (256 - address as usize % 256).min(bytes.len() - offset);
         {
             let mut owner = assets.flash.lock().await;
+            pulse.boundary()?;
             let nor = owner.as_mut().ok_or(Error::Identity)?;
+            pulse.mutation_issued();
             nor.start_program(address, &bytes[offset..offset + size])?;
             ready(nor, pulse).await?;
         }
         let mut verify = [0; 256];
-        assets.read(address, &mut verify[..size]).await?;
+        pulse.read(address, &mut verify[..size]).await?;
         if verify[..size] != bytes[offset..offset + size] {
             return Err(Error::Verify);
         }
@@ -130,11 +171,12 @@ async fn program(pulse: &HealthPulse<'_>, address: u32, bytes: &[u8]) -> Result<
 }
 
 async fn transition(pulse: &HealthPulse<'_>, confirmed: bool) -> Result<(), Error> {
-    let assets = pulse.assets;
+    pulse.boundary()?;
     let mut bytes = [0; PHYSICAL_SIZE];
-    assets.read(layout::STATE_ORIGIN, &mut bytes).await?;
+    pulse.read(layout::STATE_ORIGIN, &mut bytes).await?;
     pulse.progress();
     let plan = Plan::new(&mut bytes).transition(confirmed)?;
+    pulse.boundary()?;
     for mutation in &plan.mutations {
         match mutation {
             Mutation::Erase(offset) => erase(pulse, layout::STATE_ORIGIN + offset).await?,
@@ -147,7 +189,7 @@ async fn transition(pulse: &HealthPulse<'_>, confirmed: bool) -> Result<(), Erro
     }
     let mut actual = [0; 256];
     for (index, expected) in plan.bytes.chunks(256).enumerate() {
-        assets
+        pulse
             .read(layout::STATE_ORIGIN + (index * 256) as u32, &mut actual)
             .await?;
         if actual != expected {
@@ -366,14 +408,54 @@ async fn commit(pulse: &HealthPulse<'_>, upload: &Upload) -> Result<(), &'static
     cortex_m::peripheral::SCB::sys_reset()
 }
 
+async fn credentials(
+    pulse: &HealthPulse<'_>,
+    value: Option<m7::wifi_credentials::Credentials>,
+    started: &Cell<bool>,
+) -> Result<(), Error> {
+    use m7::wifi_credentials::{BANK_SIZE, ORIGIN, Snapshot, encode};
+    let mut banks = [[0xff; BANK_SIZE]; 2];
+    for (i, bank) in banks.iter_mut().enumerate() {
+        pulse
+            .assets
+            .read(ORIGIN + (i * BANK_SIZE) as u32, bank)
+            .await?;
+        pulse.progress();
+    }
+    let plan = Snapshot::inspect(&banks)
+        .plan(value.clone())
+        .map_err(|_| Error::Verify)?;
+    if let Some((bank, record)) = plan {
+        let address = ORIGIN + (bank * BANK_SIZE) as u32;
+        let bytes = encode(&record);
+        started.set(true);
+        erase(pulse, address).await?;
+        program(pulse, address, &bytes[..124]).await?;
+        program(pulse, address + 124, &bytes[124..]).await?;
+        let mut actual = [0; 128];
+        pulse.assets.read(address, &mut actual).await?;
+        if actual != bytes {
+            return Err(Error::Verify);
+        }
+    }
+    pulse.assets.wifi.loaded(value, true);
+    Ok(())
+}
+
 #[embassy_executor::task]
-pub async fn run(assets: &'static Assets, bus: &'static Bus, delivery: &'static Delivery) {
+pub async fn run(
+    assets: &'static Assets,
+    bus: &'static Bus,
+    delivery: &'static Delivery,
+    startup: m7::wifi_lifecycle::Budget,
+) {
     let pulse = HealthPulse {
         assets,
         bus,
         delivery,
         confirmed: Cell::new(false),
         next_ping: Cell::new(0),
+        confirmation: Cell::new(None),
     };
     let mut upload = None;
     let mut confirmation_failed = false;
@@ -381,6 +463,17 @@ pub async fn run(assets: &'static Assets, bus: &'static Bus, delivery: &'static 
     assets.control.set(|s| s.maintenance = true);
     loop {
         pulse.heartbeat();
+        let now = Instant::now().as_millis();
+        assets.control.expire_unused(now);
+        if !pulse.confirmed.get()
+            && !confirmation_failed
+            && Confirmation::admit(now, startup.deadline_ms).is_none()
+        {
+            confirmation_failed = true;
+            assets
+                .control
+                .fault("confirmation reserve exhausted; feeding halted; reset required");
+        }
         let healthy = pulse.healthy();
         if healthy
             && !pulse.confirmed.get()
@@ -388,22 +481,48 @@ pub async fn run(assets: &'static Assets, bus: &'static Bus, delivery: &'static 
             && bus.host_stopped()
             && !delivery.proxy.status().enabled
         {
-            match transition(&pulse, true).await {
-                Ok(()) => {
+            // Admission is rechecked immediately before starting; no timeout
+            // may drop an issued erase/program. Boundaries stop subsequent work.
+            if let Some(attempt) =
+                Confirmation::admit(Instant::now().as_millis(), startup.deadline_ms)
+            {
+                pulse.confirmation.set(Some(attempt));
+                let verified = transition(&pulse, true).await.is_ok();
+                let outcome = pulse
+                    .confirmation
+                    .take()
+                    .expect("active confirmation")
+                    .finish(Instant::now().as_millis(), verified);
+                if assets.control.confirmation_result(outcome) {
                     pulse.confirmed.set(true);
                     bus.set_maintenance(false);
-                    assets.control.healthy();
-                    assets.control.set(|s| s.maintenance = false);
-                }
-                Err(_) => {
+                } else {
                     confirmation_failed = true;
-                    assets
-                        .control
-                        .fault("trial confirmation failed; watchdog recovery required");
                 }
             }
         }
         pulse.progress();
+        if let Some(value) = assets.wifi.writes.pop_front() {
+            let status = assets.control.status();
+            let allowed = pulse.confirmed.get()
+                && healthy
+                && !status.maintenance
+                && !status.busy
+                && status.token.is_none()
+                && upload.is_none()
+                && assets.wifi.status().storage_ready;
+            let started = Cell::new(false);
+            let success = allowed && credentials(&pulse, value, &started).await.is_ok();
+            let outcome = m7::wifi_control::WriteOutcome::classify(started.get(), success);
+            if allowed && !success {
+                assets.wifi.set(|s| {
+                    s.storage_ready = false;
+                    s.message = "offline credential storage recovery required";
+                });
+            }
+            assets.wifi.write_finished(outcome, false);
+            let _ = assets.wifi.completed.push_back(outcome);
+        }
         if let Some(work) = assets.control.work.pop_front() {
             let token = match &work {
                 Work::Begin { token, .. }

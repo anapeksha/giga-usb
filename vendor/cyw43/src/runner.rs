@@ -36,6 +36,16 @@ impl Default for LogState {
     }
 }
 
+pub(crate) fn complete_ioctl_response(state: &IoctlState, current_id: u16, header: &CdcHeader, response: &[u8]) {
+    if header.id == current_id {
+        if header.status != 0 {
+            // TODO: propagate error instead
+            panic!("IOCTL error {}", header.status as i32);
+        }
+        state.ioctl_done(response);
+    }
+}
+
 pub(crate) enum BusType {
     Spi,
     Sdio,
@@ -435,8 +445,7 @@ where
             let b = buf[self.log.last_idx];
             if b == b'\r' || b == b'\n' {
                 if self.log.buf_count != 0 {
-                    let s = unsafe { core::str::from_utf8_unchecked(&self.log.buf[..self.log.buf_count]) };
-                    debug!("LOGS: {}", s);
+                    debug!("firmware log line len {}", self.log.buf_count);
                     self.log.buf_count = 0;
                 }
             } else if self.log.buf_count < self.log.buf.len() {
@@ -490,7 +499,7 @@ where
                         self.check_status(&mut buf).await;
                     }
                     Either4::Second(packet) => {
-                        trace!("tx pkt {:02x}", Bytes(&packet[..packet.len().min(48)]));
+                        trace!("tx pkt len {}", packet.len());
 
                         let buf8 = slice8_mut(&mut buf);
 
@@ -537,7 +546,7 @@ where
 
                         let total_len = (total_len + 3) & !3; // round up to 4byte
 
-                        trace!("    {:02x}", Bytes(&buf8[..total_len.min(48)]));
+                        trace!("    tx len {}", total_len);
 
                         self.bus.wlan_write(&aligned_ref(&buf)[..total_len]).await;
                         self.ch.tx_done();
@@ -645,7 +654,7 @@ where
                     if status & STATUS_F2_PKT_AVAILABLE != 0 {
                         let len = (status & STATUS_F2_PKT_LEN_MASK) >> STATUS_F2_PKT_LEN_SHIFT;
                         self.bus.wlan_read(&mut aligned_mut(buf)[..len as usize]).await;
-                        trace!("rx {:02x}", Bytes(&slice8_mut(buf)[..(len as usize).min(48)]));
+                        trace!("rx len {}", len);
                         self.rx(&mut slice8_mut(buf)[..len as usize]);
                     } else {
                         break;
@@ -684,7 +693,7 @@ where
 
                         self.update_credit(&sdpcm_header);
                     } else if len > SdpcmHeader::SIZE {
-                        trace!("rx {:02x}", Bytes(&slice8_mut(buf)[..len.min(48)]));
+                        trace!("rx len {}", len);
                         self.rx(&mut slice8_mut(buf)[..len]);
                     }
                 }
@@ -708,14 +717,7 @@ where
                 };
                 trace!("    {:?}", cdc_header);
 
-                if cdc_header.id == self.ioctl_id {
-                    if cdc_header.status != 0 {
-                        // TODO: propagate error instead
-                        panic!("IOCTL error {}", cdc_header.status as i32);
-                    }
-
-                    self.ioctl_state.ioctl_done(response);
-                }
+                complete_ioctl_response(self.ioctl_state, self.ioctl_id, &cdc_header, response);
             }
             CHANNEL_TYPE_EVENT => {
                 let Some((_, bdc_packet)) = BdcHeader::parse(payload) else {
@@ -760,10 +762,10 @@ where
                 let event_type = Event::from(event_packet.msg.event_type as u8);
                 let status = EStatus::from(event_packet.msg.status as u8);
                 debug!(
-                    "=== EVENT {:?}: {:?} {:02x}",
+                    "=== EVENT {:?}: {:?} payload len {}",
                     event_type,
                     event_packet.msg,
-                    Bytes(evt_data)
+                    evt_data.len()
                 );
 
                 let update_link_status = match (
@@ -871,7 +873,7 @@ where
                 let Some((_, packet)) = BdcHeader::parse(payload) else {
                     return;
                 };
-                trace!("rx pkt {:02x}", Bytes(&packet[..packet.len().min(48)]));
+                trace!("rx pkt len {}", packet.len());
 
                 match self.ch.try_rx_buf() {
                     Some(buf) => {
@@ -935,7 +937,7 @@ where
         buf8[SdpcmHeader::SIZE + CdcHeader::SIZE..][..data.len()].copy_from_slice(data);
 
         let total_len = (total_len + 3) & !3; // round up to 4byte,
-        trace!("    {:02x}", Bytes(&buf8[..total_len.min(48)]));
+        trace!("    IOCTL tx len {}", total_len);
 
         self.bus.wlan_write(&aligned_ref(buf)[..total_len]).await;
     }

@@ -9,6 +9,7 @@ mod network;
 mod ota;
 mod ota_http;
 mod status_led;
+mod wifi_http;
 
 #[cfg(feature = "defmt")]
 use defmt_rtt as _;
@@ -62,12 +63,19 @@ async fn main(spawner: Spawner) {
         hold: Output::new(p.PF6, Level::High, Speed::Low),
         protect: Output::new(p.PE2, Level::High, Speed::Low),
     };
+    let startup = m7::wifi_lifecycle::Budget::new(embassy_time::Instant::now().as_millis());
     let mut assets = assets::Assets::new(flash);
     // Non-feeding trial startup cap, not an IWDG timing proof. Hardware must
     // qualify complete HAL + asset + network readiness against worst-case LSI;
     // neither this cap nor progress callbacks authorize feeding an unconfirmed trial.
+    // Authentication gets at most 8 s; the same deadline reserves radio startup
+    // (7 s), AP fallback (3 s) and trial confirmation (2 s), not another 20 s.
     let valid = embassy_time::with_timeout(
-        embassy_time::Duration::from_secs(20),
+        embassy_time::Duration::from_millis(startup.allowance(
+            embassy_time::Instant::now().as_millis(),
+            8_000,
+            12_000,
+        )),
         assets.initialize(p.FLASH),
     )
     .await
@@ -77,7 +85,7 @@ async fn main(spawner: Spawner) {
     }
     static ASSETS: StaticCell<assets::Assets> = StaticCell::new();
     let assets = ASSETS.init(assets);
-    spawner.spawn(ota::run(assets, bus, delivery).unwrap());
+    spawner.spawn(ota::run(assets, bus, delivery, startup).unwrap());
     spawner.spawn(
         network::run(
             network::Pins {
@@ -93,6 +101,7 @@ async fn main(spawner: Spawner) {
             bus,
             spawner,
             assets,
+            startup,
         )
         .unwrap(),
     );

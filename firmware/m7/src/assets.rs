@@ -55,6 +55,7 @@ pub struct Assets {
     pub metadata_slot: u32,
     pub current: Option<Manifest>,
     pub control: Control,
+    pub wifi: m7::wifi_control::Control,
 }
 
 impl Assets {
@@ -68,6 +69,7 @@ impl Assets {
             metadata_slot: layout::METADATA_SLOTS[0],
             current: None,
             control: Control::new(),
+            wifi: m7::wifi_control::Control::new(),
         }
     }
 
@@ -155,6 +157,22 @@ impl Assets {
         &mut self,
         internal: embassy_stm32::Peri<'_, embassy_stm32::peripherals::FLASH>,
     ) -> Result<(), Error> {
+        // Startup-only read, before the dedicated flash actor is spawned.
+        let mut banks = [[0xff; m7::wifi_credentials::BANK_SIZE]; 2];
+        let mut readable = true;
+        for (i, bank) in banks.iter_mut().enumerate() {
+            readable &= self
+                .read(m7::wifi_credentials::ORIGIN + (i * 4096) as u32, bank)
+                .await
+                .is_ok();
+        }
+        let snapshot = m7::wifi_credentials::Snapshot::inspect(&banks);
+        let latest = snapshot.latest();
+        let saved = snapshot.boot_credentials();
+        self.wifi.loaded(
+            if readable { saved } else { None },
+            readable && latest.is_ok() && snapshot.reusable.iter().all(|v| *v),
+        );
         let mut internal = embassy_stm32::flash::Flash::new_blocking(internal);
         let mut digest = Sha256::new();
         let mut buffer = [0; 256];

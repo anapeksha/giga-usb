@@ -169,11 +169,17 @@ impl Bus {
         let mut state = self.0.borrow_mut();
         state.led.network = if info.error.is_some() || info.mode.as_str() == "error" {
             Some(NetworkMode::Error)
-        } else if info.mode.as_str() == "setup" && info.ip.is_some() {
+        } else if matches!(info.mode.as_str(), "setup" | "station") && info.ip.is_some() {
             Some(NetworkMode::AccessPoint)
         } else {
             None
         };
+        if !matches!(info.mode.as_str(), "setup" | "station")
+            || info.ip.is_none()
+            || info.error.is_some()
+        {
+            state.dhcp_ready = false;
+        }
         state.network = Some(info);
     }
 
@@ -236,14 +242,19 @@ impl Bus {
     pub fn dhcp_started(&self) {
         self.0.borrow_mut().dhcp_ready = true;
     }
+    pub fn dhcp_stopped(&self) {
+        self.0.borrow_mut().dhcp_ready = false;
+    }
     pub fn boot_healthy(&self) -> bool {
         let s = self.0.borrow();
         s.m4_compatible
             && s.http_workers == 3
             && s.dhcp_ready
-            && s.network
-                .as_ref()
-                .is_some_and(|n| n.mode.as_str() == "setup" && n.ip.is_some() && n.error.is_none())
+            && s.network.as_ref().is_some_and(|n| {
+                matches!(n.mode.as_str(), "setup" | "station")
+                    && n.ip.is_some()
+                    && n.error.is_none()
+            })
     }
 
     pub fn network(&self) -> Option<NetworkInfo> {
@@ -543,6 +554,25 @@ mod tests {
             .unwrap(),
         );
         assert!(bus.boot_healthy());
+        bus.set_network(NetworkInfo {
+            mode: String::try_from("connecting").unwrap(),
+            mac: [1; 6],
+            ip: None,
+            error: None,
+        });
+        assert!(!bus.boot_healthy());
+        bus.set_network(NetworkInfo {
+            mode: String::try_from("station").unwrap(),
+            mac: [1; 6],
+            ip: Some(String::try_from("10.0.0.7").unwrap()),
+            error: None,
+        });
+        assert!(!bus.boot_healthy());
+        bus.dhcp_started(); // Runtime requires real link plus DHCP config first.
+        assert!(bus.boot_healthy());
+        bus.dhcp_stopped();
+        assert!(!bus.boot_healthy());
+        bus.dhcp_started();
         assert!(!bus.ipc_healthy(0));
         bus.expect_pong(42);
         bus.pong(
@@ -558,6 +588,63 @@ mod tests {
         assert!(!bus.ipc_healthy(3100));
         // No subscriber, browser, physical USB attachment or HID output is needed.
         assert!(!bus.host_stopped());
+    }
+
+    #[test]
+    fn failed_station_cleanup_ap_deadline_and_reconnect_cannot_reuse_old_health() {
+        use crate::wifi_lifecycle::{Budget, StationResult, ap_ready, station_result};
+        let bus = Bus::new();
+        for _ in 0..3 {
+            bus.http_started();
+        }
+        bus.receive(
+            &Message::with_payload(
+                Event::Ui,
+                b"\x03{\"timestamp_ms\":0,\"event\":{\"type\":\"hello\",\"protocol_version\":10}}",
+            )
+            .unwrap(),
+        );
+        let report = |mode: &str, ip: Option<&str>| {
+            bus.set_network(NetworkInfo {
+                mode: String::try_from(mode).unwrap(),
+                mac: [1; 6],
+                ip: ip.map(|v| String::try_from(v).unwrap()),
+                error: None,
+            });
+        };
+        report("station", Some("10.0.0.7"));
+        bus.dhcp_started();
+        assert!(bus.boot_healthy());
+        // Link loss invalidates a previous DHCP lease and readiness immediately.
+        report("connecting", None);
+        assert!(!bus.boot_healthy());
+        report("station", Some("10.0.0.8"));
+        assert!(!bus.boot_healthy());
+        bus.dhcp_started();
+        assert!(bus.boot_healthy());
+        for (joined, configured, cleaned) in [
+            (false, false, true),
+            (true, false, true),
+            (false, false, false),
+            (true, false, false),
+        ] {
+            report("connecting", None);
+            assert!(!bus.boot_healthy());
+            let result = station_result(joined, configured, cleaned);
+            if result == StationResult::Fault {
+                report("error", None);
+            }
+            assert!(!bus.boot_healthy());
+            for (completed, now) in [(false, 10_000), (true, 18_001)] {
+                assert!(!ap_ready(completed, Budget::new(0), now));
+                assert!(!bus.boot_healthy());
+            }
+        }
+        assert!(ap_ready(true, Budget::new(0), 18_000));
+        report("setup", Some("192.168.4.1"));
+        assert!(!bus.boot_healthy()); // AP configuration alone is insufficient.
+        bus.dhcp_started();
+        assert!(bus.boot_healthy());
     }
 
     #[test]

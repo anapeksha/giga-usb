@@ -28,3 +28,6 @@ pub mod proxy;
 pub mod status;
 pub mod trace_query;
 pub mod usb;
+pub mod wifi_control;
+pub mod wifi_credentials;
+pub mod wifi_lifecycle;

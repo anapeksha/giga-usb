@@ -43,7 +43,8 @@ impl RequestHandlerService<(), picoserve::request::Path<'_>> for UpdateService<'
             error = Some("POST required");
         } else {
             let headers = request.parts.headers();
-            if !ota_control::csrf(
+            if !ota_control::csrf_at(
+                self.assets.wifi.current_ip(),
                 headers.get("Origin").map(|v| v.as_raw()),
                 headers.get("X-GigaUSB-Update").map(|v| v.as_raw()),
                 headers.get("Content-Type").map(|v| v.as_raw()),
@@ -91,7 +92,7 @@ impl RequestHandlerService<(), picoserve::request::Path<'_>> for UpdateService<'
                     } else {
                         let now = Instant::now().as_millis();
                         let accepted = if path == "/api/update/authorize" {
-                            control.authorize(now)
+                            !self.assets.wifi.status().busy && control.authorize(now)
                         } else if let Some(token) = token {
                             let work = if begin {
                                 Some(Work::Begin {
@@ -111,7 +112,8 @@ impl RequestHandlerService<(), picoserve::request::Path<'_>> for UpdateService<'
                             } else {
                                 None
                             };
-                            work.is_some_and(|work| control.admit(work, now))
+                            !self.assets.wifi.status().busy
+                                && work.is_some_and(|work| control.admit(work, now))
                         } else {
                             false
                         };

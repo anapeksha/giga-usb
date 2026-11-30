@@ -127,6 +127,38 @@ impl Control {
             s.message = "ready for explicit update authorization";
         });
     }
+    /// Returns permission to feed only for an on-time, verified confirmation.
+    pub fn confirmation_result(&self, outcome: crate::ota_progress::ConfirmationOutcome) -> bool {
+        use crate::ota_progress::ConfirmationOutcome;
+        if outcome == ConfirmationOutcome::Confirmed {
+            self.healthy();
+            self.set(|s| s.maintenance = false);
+            return true;
+        }
+        self.fault(match outcome {
+            ConfirmationOutcome::DurableLate => {
+                "confirmation durable but late; feeding halted; reset required"
+            }
+            ConfirmationOutcome::Uncertain => {
+                "confirmation may be durable; state uncertain; reset required"
+            }
+            _ => "confirmation stopped before mutation; reset required",
+        });
+        self.set(|s| {
+            s.confirmed |= outcome == ConfirmationOutcome::DurableLate;
+            s.maintenance = true;
+        });
+        false
+    }
+    pub fn expire_unused(&self, now: u64) {
+        let mut s = self.state.borrow_mut();
+        if s.phase == Phase::Authorized && !s.busy && !s.maintenance && now >= s.expires_ms {
+            s.token = None;
+            s.expires_ms = 0;
+            s.phase = Phase::Idle;
+            s.message = "unused update authorization expired";
+        }
+    }
     pub fn authorize(&self, now: u64) -> bool {
         let mut s = self.state.borrow_mut();
         if !s.confirmed
@@ -144,6 +176,7 @@ impl Control {
         true
     }
     pub fn admit(&self, work: Work, now: u64) -> bool {
+        self.expire_unused(now);
         let mut s = self.state.borrow_mut();
         let cancelling = matches!(&work, Work::Cancel { .. });
         let committing = matches!(&work, Work::Commit { .. });
@@ -189,15 +222,80 @@ impl Control {
     }
 }
 
-pub fn csrf(origin: Option<&[u8]>, intent: Option<&[u8]>, content_type: Option<&[u8]>) -> bool {
-    origin == Some(b"http://192.168.4.1")
+pub fn csrf_at(
+    ip: Option<core::net::Ipv4Addr>,
+    origin: Option<&[u8]>,
+    intent: Option<&[u8]>,
+    content_type: Option<&[u8]>,
+) -> bool {
+    crate::wifi_control::trusted_origin(ip, origin)
         && intent == Some(b"1")
         && content_type == Some(b"application/octet-stream")
 }
 
 #[cfg(test)]
+fn csrf(origin: Option<&[u8]>, intent: Option<&[u8]>, content_type: Option<&[u8]>) -> bool {
+    csrf_at(
+        Some(core::net::Ipv4Addr::new(192, 168, 4, 1)),
+        origin,
+        intent,
+        content_type,
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn late_durable_confirmation_is_not_reported_as_uncommitted_or_allowed_to_feed() {
+        use crate::ota_progress::{Confirmation, ConfirmationOutcome, can_feed};
+        let c = Control::new();
+        let mut attempt = Confirmation::admit(18_000, 20_000).unwrap();
+        attempt.mutation_issued();
+        let feed_allowed = c.confirmation_result(attempt.finish(20_001, true));
+        assert!(!can_feed(feed_allowed, true, true, true));
+        assert!(c.status().confirmed); // Durable state, not watchdog authorization.
+        assert_eq!(c.status().phase, Phase::Fault);
+        assert!(c.status().maintenance);
+        assert!(c.status().message.contains("durable but late"));
+        assert!(!c.authorize(20_002));
+        assert!(!c.confirmation_result(ConfirmationOutcome::Uncertain));
+        assert!(c.status().message.contains("may be durable"));
+    }
+    #[test]
+    fn expiration_never_revokes_queued_or_active_flash_work() {
+        let c = Control::new();
+        c.healthy();
+        assert!(c.authorize(0));
+        let token = c.status().token.unwrap();
+        assert!(c.admit(
+            Work::Begin {
+                token,
+                manifest: [0; 256]
+            },
+            1
+        ));
+        c.expire_unused(u64::MAX);
+        assert_eq!(c.status().token, Some(token));
+        assert_eq!(c.status().phase, Phase::Authorized);
+        for phase in [
+            Phase::Quiescing,
+            Phase::Receiving,
+            Phase::Verifying,
+            Phase::Ready,
+            Phase::Committing,
+            Phase::Armed,
+            Phase::Fault,
+        ] {
+            c.set(|s| {
+                s.phase = phase;
+                s.busy = false;
+            });
+            c.expire_unused(u64::MAX);
+            assert_eq!(c.status().token, Some(token));
+            assert_eq!(c.status().phase, phase);
+        }
+    }
     #[test]
     fn authorization_is_explicit_bounded_and_trial_locked() {
         let c = Control::new();

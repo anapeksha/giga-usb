@@ -9,6 +9,10 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Station-first Wi-Fi boot with saved credentials, bounded connection attempts,
+  setup-AP fallback and reconnect handling after connection loss.
+- An explicit-action Wi-Fi settings panel with status, save/connect and two-step
+  forget controls, plus transactional credential storage outside OTA slots.
 - SolidJS FAT32 root file browser with keyboard-accessible collapse, file sizes
   and read-only downloads; unsupported folders and oversized files stay disabled.
 - Isolated Cargo `loader` tooling under `firmware/loader`, alongside both cores
@@ -26,6 +30,12 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- OTA health checks support station DHCP or the setup AP within one startup
+  deadline; mutation Origin checks follow the board's currently assigned IP.
+- M7 uses size-optimized release code generation to retain flash headroom with
+  station support. Memory regions and M4 ownership are unchanged.
+- The vendored Wi-Fi driver resets station security before AP fallback and
+  redacts raw command/network payload logging to avoid credential disclosure.
 - On the OTA branch, the bootloader owns the first 128 KiB; M7 starts at
   `0x08020000`. M4 remains at `0x08100000`. Initial migration requires the full
   Intel HEX bootstrap; partial RC3-style application flashing is not supported.
@@ -42,6 +52,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Validation and known limitations
 
+- Wi-Fi mode switching, saved-network boot, credential writes, fallback and
+  concurrent USB/network operation remain hardware-unqualified. The proposed
+  credential sectors require verified allocation before deployment.
 - Qualification currently consists of native fault models, compilation, browser
   fixtures and offline artifact verification—not on-board OTA operation.
 - Initial migration, watchdog timing, physical rollback/power-cut recovery, upload
