@@ -79,5 +79,5 @@ jobs:
         run: |
           cp Cargo.lock vendor/cyw43/Cargo.lock
           trap 'rm -f vendor/cyw43/Cargo.lock' EXIT
-          cargo test --manifest-path vendor/cyw43/Cargo.toml --target x86_64-unknown-linux-gnu --lib --offline
-          cargo test --manifest-path vendor/cyw43/Cargo.toml --target x86_64-unknown-linux-gnu --lib --features log --locked --offline
+          cargo test --manifest-path vendor/cyw43/Cargo.toml --target x86_64-unknown-linux-gnu --lib
+          cargo test --manifest-path vendor/cyw43/Cargo.toml --target x86_64-unknown-linux-gnu --lib --features log --locked
