@@ -146,6 +146,11 @@ impl PathRouterService for HttpService<'_> {
         mut request: picoserve::request::Request<'_, R>,
         response_writer: W,
     ) -> Result<picoserve::ResponseSent, W::Error> {
+        if path == "/api/wifi/status" || path == "/api/wifi/connect" || path == "/api/wifi/forget" {
+            return crate::wifi_http::WifiService(self.assets)
+                .call_request_handler_service(state, path, request, response_writer)
+                .await;
+        }
         let method = request.parts.method();
         if path == "/api/update/status"
             || path == "/api/update/authorize"
@@ -255,9 +260,21 @@ pub async fn serve(
     let mut rx = [0; 1024];
     let mut tx = [0; 1024];
     let mut http = [0; 2048];
-    Server::new(&app, &config, &mut http)
-        .listen_and_serve(0, stack, 80, &mut rx, &mut tx)
+    loop {
+        let epoch = assets.wifi.epoch.get();
+        let changed = async {
+            while assets.wifi.epoch.get() == epoch {
+                Timer::after_millis(10).await;
+            }
+        };
+        // Dropping the network server closes its TCP socket, including an old
+        // SSE connection. No request from an earlier address survives a switch.
+        select(
+            Server::new(&app, &config, &mut http).listen_and_serve(0, stack, 80, &mut rx, &mut tx),
+            changed,
+        )
         .await;
+    }
 }
 
 async fn command(bus: &Bus, request: CommandRequest) -> impl IntoResponse {

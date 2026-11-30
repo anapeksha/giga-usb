@@ -1,4 +1,5 @@
 import { For, Show, Suspense } from 'solid-js';
+import { WifiSettings } from './components/wifi-settings';
 import { FirmwareUpdate } from './components/firmware-update';
 import { StorageFileTree } from './components/storage-file-tree';
 import usbIdsLicense from '../../USB-IDS-LICENSE.txt?raw';
@@ -59,6 +60,7 @@ export default function App() {
           </Tooltip>
         </div>
       </header>
+      <WifiSettings connected={http.connected} sessionAbortSignal={http.sessionAbortSignal} />
       <FirmwareUpdate connected={http.connected} sessionAbortSignal={http.sessionAbortSignal} />
 
       <Card>

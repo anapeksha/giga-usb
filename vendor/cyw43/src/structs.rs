@@ -1,5 +1,4 @@
 use crate::events::Event;
-use crate::fmt::Bytes;
 
 macro_rules! impl_bytes {
     ($t:ident) => {
@@ -192,7 +191,7 @@ impl BdcHeader {
         let packet_start = 4 * bdc_header.data_offset as usize;
 
         let bdc_packet = bdc_packet.get_mut(packet_start..)?;
-        trace!("    {:02x}", Bytes(&bdc_packet[..bdc_packet.len().min(36)]));
+        trace!("    BDC payload len {}", bdc_packet.len());
 
         Some((bdc_header, bdc_packet))
     }

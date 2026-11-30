@@ -413,7 +413,9 @@ impl<'a> Control<'a> {
             match (msg.header.event_type, status, secure_network) {
                 // Join operation ends with SET_SSID event for open networks
                 (Event::SET_SSID, EStatus::SUCCESS, false) => break Ok(()),
-                (Event::SET_SSID, EStatus::NO_NETWORKS, _) => break Err(JoinError::NetworkNotFound),
+                (Event::SET_SSID, EStatus::NO_NETWORKS, _) => {
+                    break Err(JoinError::NetworkNotFound);
+                }
                 (Event::SET_SSID, status, _) if status != EStatus::SUCCESS => {
                     break Err(JoinError::JoinFailure(status as u8));
                 }
@@ -472,6 +474,11 @@ impl<'a> Control<'a> {
         // Set wifi up again
         self.up().await;
 
+        // Clear station security before enabling AP mode: leave() only disassociates.
+        self.set_iovar_u32x2("bsscfg:sup_wpa", 0, 0).await;
+        self.set_iovar_u32("mfp", MFP_NONE).await;
+        self.ioctl_set_u32(Ioctl::SetWpaAuth, 0, WPA_AUTH_DISABLED).await;
+
         // Disable authentication
         self.ioctl_set_u32(Ioctl::SetAuth, 0, AUTH_OPEN).await;
 
@@ -495,9 +502,14 @@ impl<'a> Control<'a> {
         // Set security
         self.set_iovar_u32x2("bsscfg:wsec", 0, (security as u32) & 0xFF).await;
 
-        if security != Security::OPEN {
-            self.set_iovar_u32x2("bsscfg:wpa_auth", 0, 0x0084).await; // wpa_auth = WPA2_AUTH_PSK | WPA_AUTH_PSK
+        let wpa_auth = if security == Security::OPEN {
+            WPA_AUTH_DISABLED
+        } else {
+            0x0084
+        };
+        self.set_iovar_u32x2("bsscfg:wpa_auth", 0, wpa_auth).await;
 
+        if security != Security::OPEN {
             Timer::after_millis(100).await;
 
             // Set passphrase
@@ -615,7 +627,7 @@ impl<'a> Control<'a> {
     }
 
     async fn set_iovar_v<const BUFSIZE: usize>(&mut self, name: &str, val: &[u8]) {
-        debug!("iovar set {} = {:02x}", name, Bytes(val));
+        debug!("iovar set {} len {}", name, val.len());
 
         let mut buf = [0; BUFSIZE];
         buf[..name.len()].copy_from_slice(name.as_bytes());
@@ -652,7 +664,7 @@ impl<'a> Control<'a> {
 
     async fn ioctl(&mut self, kind: IoctlType, cmd: Ioctl, iface: u32, buf: &mut [u8]) -> usize {
         if kind == IoctlType::Set {
-            debug!("ioctl set {:?} iface {} = {:02x}", cmd, iface, Bytes(buf));
+            debug!("ioctl set {:?} iface {} len {}", cmd, iface, buf.len());
         }
         let n = self.ioctl_inner(kind, cmd, iface, buf).await;
         n
@@ -788,5 +800,243 @@ impl Scanner<'_> {
 impl Drop for Scanner<'_> {
     fn drop(&mut self) {
         self.events.mask.disable_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::future::Future;
+    use core::task::{Context, Poll, Waker};
+    use std::{time::Instant, vec::Vec};
+
+    type Command = (u32, Vec<u8>);
+
+    fn drive(ioctl: &IoctlState, future: impl Future, stop_at_join: bool) -> Vec<Command> {
+        let mut future = core::pin::pin!(future);
+        let mut cx = Context::from_waker(Waker::noop());
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        let mut commands = Vec::new();
+        loop {
+            std::assert!(Instant::now() < deadline, "control future did not finish");
+            if future.as_mut().poll(&mut cx).is_ready() {
+                std::assert!(!stop_at_join, "join unexpectedly completed without events");
+                return commands;
+            }
+            let mut pending = core::pin::pin!(ioctl.wait_pending());
+            if let Poll::Ready(command) = pending.as_mut().poll(&mut cx) {
+                std::assert!(matches!(command.kind, IoctlType::Set));
+                std::assert_eq!(command.iface, 0);
+                // The control future is suspended and keeps this IOCTL buffer alive.
+                let bytes = unsafe { &*command.buf }.to_vec();
+                commands.push((command.cmd as u32, bytes));
+                ioctl.ioctl_done(&[]);
+                if stop_at_join && command.cmd as u32 == Ioctl::SetSsid as u32 {
+                    return commands;
+                }
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+
+    fn scalar(cmd: Ioctl, value: u32) -> Command {
+        (cmd as u32, value.to_le_bytes().to_vec())
+    }
+
+    fn iovar(name: &str, values: &[u32]) -> Command {
+        let mut bytes = name.as_bytes().to_vec();
+        bytes.push(0);
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        (Ioctl::SetVar as u32, bytes)
+    }
+
+    fn cancelled_join(ioctl: &IoctlState, future: impl Future) -> Vec<Command> {
+        let mut future = std::boxed::Box::pin(future);
+        let mut cx = Context::from_waker(Waker::noop());
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        let mut commands = Vec::new();
+        loop {
+            std::assert!(Instant::now() < deadline, "join did not reach SetSsid");
+            std::assert!(future.as_mut().poll(&mut cx).is_pending());
+            let mut pending = core::pin::pin!(ioctl.wait_pending());
+            if let Poll::Ready(command) = pending.as_mut().poll(&mut cx) {
+                // Copy only while the real control future still owns the buffer.
+                commands.push((command.cmd as u32, unsafe { &*command.buf }.to_vec()));
+                if command.cmd as u32 == Ioctl::SetSsid as u32 {
+                    drop(future);
+                    return commands;
+                }
+                ioctl.ioctl_done(&[]);
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+
+    fn late_join_response(ioctl: &IoctlState, current_id: u16) {
+        crate::runner::complete_ioctl_response(
+            ioctl,
+            current_id,
+            &crate::structs::CdcHeader {
+                cmd: Ioctl::SetSsid as u32,
+                len: 1,
+                flags: 0,
+                id: 41,
+                status: 0,
+            },
+            &[0xA5],
+        );
+    }
+
+    fn secured_station_to_ap(auth: JoinAuth, protected_ap: bool, cancel_pending: bool) {
+        let mut state = crate::State::new();
+        let (runner, _device) = ch::new(&mut state.net.ch, ch::driver::HardwareAddress::Ethernet([0; 6]));
+        let mut control = Control::new(
+            runner.state_runner(),
+            &state.net.events,
+            &state.ioctl_state,
+            &state.net.secure_network,
+        );
+        let mut options = JoinOptions::new(b"test-only-password");
+        options.auth = auth;
+        let join = if cancel_pending {
+            cancelled_join(&state.ioctl_state, control.join("test-station", options))
+        } else {
+            drive(&state.ioctl_state, control.join("test-station", options), true)
+        };
+        std::assert!(join.contains(&iovar("bsscfg:sup_wpa", &[0, 1])));
+        std::assert!(join.contains(&iovar(
+            "mfp",
+            &[if auth == JoinAuth::Wpa3 {
+                MFP_REQUIRED
+            } else {
+                MFP_CAPABLE
+            }]
+        )));
+        std::assert!(join.contains(&scalar(
+            Ioctl::SetWpaAuth,
+            if auth == JoinAuth::Wpa3 {
+                WPA_AUTH_WPA3_SAE_PSK
+            } else {
+                WPA_AUTH_WPA2_PSK
+            },
+        )));
+        let leave = if cancel_pending {
+            let ioctl = &state.ioctl_state;
+            // A matching old response after cancellation must not touch the dropped buffer.
+            late_join_response(ioctl, 41);
+            let mut leave = std::boxed::Box::pin(control.leave());
+            let mut cx = Context::from_waker(Waker::noop());
+            std::assert!(leave.as_mut().poll(&mut cx).is_pending());
+            // The runner has not sent Disassoc yet: Pending must ignore the old response.
+            late_join_response(ioctl, 41);
+            std::assert!(leave.as_mut().poll(&mut cx).is_pending());
+            let command = {
+                let mut pending = core::pin::pin!(ioctl.wait_pending());
+                let Poll::Ready(command) = pending.as_mut().poll(&mut cx) else {
+                    panic!("Disassoc was not queued");
+                };
+                command
+            };
+            let bytes = unsafe { &*command.buf }.to_vec();
+            std::assert!(matches!(command.kind, IoctlType::Set));
+            std::assert_eq!(command.iface, 0);
+            // send_ioctl increments the wire ID before sending the next command.
+            late_join_response(ioctl, 42);
+            std::assert!(leave.as_mut().poll(&mut cx).is_pending());
+            crate::runner::complete_ioctl_response(
+                ioctl,
+                42,
+                &crate::structs::CdcHeader {
+                    cmd: Ioctl::Disassoc as u32,
+                    len: 0,
+                    flags: 0,
+                    id: 42,
+                    status: 0,
+                },
+                &[],
+            );
+            std::assert!(leave.as_mut().poll(&mut cx).is_ready());
+            std::vec![(command.cmd as u32, bytes)]
+        } else {
+            drive(&state.ioctl_state, control.leave(), false)
+        };
+        std::assert_eq!(leave, [(Ioctl::Disassoc as u32, Vec::new())]);
+
+        let commands = if protected_ap {
+            drive(
+                &state.ioctl_state,
+                control.start_ap_wpa2("test-ap", "ap-password", 6),
+                false,
+            )
+        } else {
+            drive(&state.ioctl_state, control.start_ap_open("test-ap", 6), false)
+        };
+        let mut expected = std::vec![
+            (Ioctl::Down as u32, Vec::new()),
+            iovar("apsta", &[0]),
+            (Ioctl::Up as u32, Vec::new()),
+            iovar("bsscfg:sup_wpa", &[0, 0]),
+            iovar("mfp", &[MFP_NONE]),
+            scalar(Ioctl::SetWpaAuth, WPA_AUTH_DISABLED),
+            scalar(Ioctl::SetAuth, AUTH_OPEN),
+            scalar(Ioctl::SetAp, 1),
+        ];
+        let mut ssid = SsidInfoWithIndex {
+            index: 0,
+            ssid_info: SsidInfo { len: 7, ssid: [0; 32] },
+        };
+        ssid.ssid_info.ssid[..7].copy_from_slice(b"test-ap");
+        let mut ssid_bytes = b"bsscfg:ssid\0".to_vec();
+        ssid_bytes.extend_from_slice(&ssid.to_bytes());
+        expected.push((Ioctl::SetVar as u32, ssid_bytes));
+        expected.push(scalar(Ioctl::SetChannel, 6));
+        expected.push(iovar(
+            "bsscfg:wsec",
+            &[
+                0,
+                if protected_ap {
+                    Security::WPA2_AES_PSK as u32 & 0xFF
+                } else {
+                    0
+                },
+            ],
+        ));
+        expected.push(iovar(
+            "bsscfg:wpa_auth",
+            &[0, if protected_ap { 0x0084 } else { WPA_AUTH_DISABLED }],
+        ));
+        if protected_ap {
+            let mut passphrase = PassphraseInfo {
+                len: 11,
+                flags: 1,
+                passphrase: [0; 64],
+            };
+            passphrase.passphrase[..11].copy_from_slice(b"ap-password");
+            expected.push((Ioctl::SetWsecPmk as u32, passphrase.to_bytes().to_vec()));
+        }
+        expected.push(iovar("2g_mrate", &[22]));
+        expected.push(iovar("bss", &[0, 1]));
+        std::assert_eq!(commands, expected);
+    }
+
+    #[test]
+    fn secured_station_to_open_ap_clears_security_before_bss_up() {
+        secured_station_to_ap(JoinAuth::Wpa2, false, false);
+        secured_station_to_ap(JoinAuth::Wpa3, false, false);
+    }
+
+    #[test]
+    fn pending_join_cancel_late_response_leave_then_open_ap() {
+        secured_station_to_ap(JoinAuth::Wpa2, false, true);
+        secured_station_to_ap(JoinAuth::Wpa3, false, true);
+    }
+
+    #[test]
+    fn secured_station_to_wpa2_ap_sets_ap_authentication() {
+        secured_station_to_ap(JoinAuth::Wpa3, true, false);
     }
 }

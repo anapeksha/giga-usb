@@ -20,7 +20,7 @@ embassy-time = "0.5.1"
 embassy-usb = { version = "0.6.0", default-features = false }
 embassy-futures = "0.1.2"
 embassy-sync = "=0.8.0"
-embassy-net = { version = "0.9.1", default-features = false, features = ["tcp", "udp", "proto-ipv4", "medium-ethernet"] }
+embassy-net = { version = "0.9.1", default-features = false, features = ["tcp", "udp", "proto-ipv4", "medium-ethernet", "dhcpv4"] }
 cyw43 = "=0.7.0"
 leasehund = { version = "0.6.0", default-features = false }
 picoserve = { version = "0.19.0", features = ["embassy", "json"] }
@@ -53,3 +53,8 @@ panic = "abort"
 lto = true
 codegen-units = 1
 debug = 2
+
+# M7 shares its 896-KiB application region with the embedded radio firmware.
+# Keep dependencies at their normal release optimization and optimize M7 for size.
+[profile.release.package.m7]
+opt-level = "s"

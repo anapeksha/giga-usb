@@ -179,7 +179,7 @@ version = "0.9"
 
 [dev-dependencies.embassy-time]
 version = "0.5.1"
-features = ["std"]
+features = ["std", "generic-queue-8"]
 
 [dev-dependencies.critical-section]
 version = "1"

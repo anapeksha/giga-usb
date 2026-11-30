@@ -5,7 +5,6 @@ use core::task::{Poll, Waker};
 use embassy_sync::waitqueue::WakerRegistration;
 
 use crate::consts::Ioctl;
-use crate::fmt::Bytes;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum IoctlType {
@@ -107,7 +106,7 @@ impl IoctlState {
 
     pub fn ioctl_done(&self, response: &[u8]) {
         if let IoctlStateInner::Sent { buf } = self.state.get() {
-            trace!("IOCTL Response: {:02x}", Bytes(response));
+            trace!("IOCTL response len {}", response.len());
 
             // TODO fix this
             (unsafe { &mut *buf }[..response.len()]).copy_from_slice(response);

@@ -20,8 +20,8 @@ handshakes, CRCs, bus timing and arbitrary external traffic are not captured.
   Default builds refuse Write, SectorErase and MassErase. The tooling-only
   `programming` feature enables scoped Write/SectorErase qualification; MassErase
   always refuses. It does not add an application feature or authorize arbitrary
-  writes. Full programming remains unqualified; see README for partial hardware
-  evidence and the journal-sector test pattern awaiting erase. Build/test both
+  writes. Full programming remains unqualified; see the external-loader
+  section below for partial evidence and the blocked full backup. Build/test both
   loader modes separately; no hardware access is part of software checks.
 - M7 owns USB-A host control, scheduling, capture, Wi-Fi, HTTP and OTA staging.
   Its additional `bootloader` binary owns reset-time swap/authentication and the
@@ -109,7 +109,11 @@ qualified complete HEX programming procedure.
 
 The host test target above is for Apple silicon; use the actual host target on
 other machines. Keep the lockfiles reproducible. Also check logging-disabled
-firmware when changing dependencies or the logging facade.
+firmware when changing dependencies or the logging facade. M7 uses package-only
+release `opt-level = "s"` to retain flash headroom with station support; dependencies
+retain normal release optimization. Reinspect compiled frames, RAM/flash bounds
+and timing when changing optimization. Size optimization is not hardware timing
+qualification.
 
 Zed uses its managed rust-analyzer. Package-specific compiler checks are required;
 full HAL semantic analysis still has a Cargo workspace metadata feature-unification
@@ -287,13 +291,17 @@ leave NOR busy or earlier pages written; do not blindly retry or resume firmware
 
 Hardware qualification programmed a 513-byte page-crossing pattern in the allocated
 journal sector at `0x90200000`; independent full-sector readback matched exactly.
-Cube's subsequent erase call used identical start/end sector bases and was safely
-refused by the earlier envelope policy. The corrected policy passes native tests,
-but the retry found no ST-LINK. **The test pattern has not been erased and no OTA
-bootstrap has been installed.** Reconnect the ST-LINK before resuming erase/readback
-qualification. The CMSIS-DAP probe currently detected by probe-rs is not the
-CubeProgrammer ST-LINK transport. Verified backup copies are also retained outside
-the repository at `../giga-usb-backups/ota-bootstrap-2026-11-26/`.
+Cube's erase call used identical start/end sector bases and was initially refused
+by the earlier envelope policy. A later ST-LINK run with the corrected policy
+completed sector erase/program and independent exact 4096-byte readback. A final
+erase restored the sector and independent readback verified every byte as `FF`.
+Complete programming remains unqualified: fresh full-chip backup acquisition
+exceeded its configured timeout, after which CubeProgrammer reported
+`DEV_USB_COMM_ERR`. **No OTA bootstrap was installed.** The target may remain
+halted in its RAM loader until reset; restore probe connectivity before proceeding.
+Logs are under `target/wifi-hardware-validation/`. Earlier verified backup copies
+remain at `../giga-usb-backups/ota-bootstrap-2026-11-26/`; incomplete fresh reads
+do not replace them or establish preservation of the complete current array.
 
 ### Historical Node installer evidence (not the HEX path)
 
@@ -428,9 +436,11 @@ Use the Intel HEX bootstrap requirements above, not partial application ELF down
 M7 private AXI SRAM remains `0x24000000`, 512 KiB.
 - M4 flash: `0x08100000`, 1 MiB, ending at `0x08200000`; private SRAM1:
   `0x30000000`, 128 KiB. M7's M4 boot validation uses this application range.
-- There is no credential flash reservation or runtime credential store. Old
-  plaintext credentials may remain from historical firmware; removing the feature
-  does not securely erase them. Do not mass erase for feature cleanup.
+- Wi-Fi credentials use a proposed external `0x240000..0x242000` reservation,
+  outside OTA scratch, STATE, signed metadata and dashboard slots. Verify fresh
+  backups and allocation before deployment; erased bytes alone are not consent.
+  Internal flash/RAM layouts are unchanged. Credentials are plaintext; logical
+  Forget does not securely erase old copies. Do not mass erase for cleanup.
 - SRAM4 HAL metadata: `0x38000000`, 1 KiB.
 - SRAM4 IPC: `0x38000400`, 1 KiB.
 - Each core's `memory.x` defines shared NOLOAD sections directly. Do not add
@@ -595,8 +605,11 @@ applications' unsafe-code forbids.
   artifacts are not production releases, and sets with different keys cannot mix.
 - The bootloader starts IWDG and resumes swaps/rollback before entering an
   authenticated application. M7 confirms only after matching signed build/assets,
-  compatible M4 Hello, fresh nonce Pong, AP readiness, DHCP and three HTTP-worker
-  starts, with host/proxy stopped. These are service-initialization checks, not
+  compatible M4 Hello, fresh nonce Pong, a usable network (station link plus DHCP
+  lease, or setup AP plus DHCP server), and three HTTP-worker starts, with host/proxy
+  stopped. Authentication, station attempts, fallback and confirmation share one
+  absolute startup deadline; confirmation reserves time and retains ownership of
+  issued NOR operations through late/uncertain completion. These are service-initialization checks, not
   successful HTTP delivery or browser health. A browser/peripheral is not needed.
 - Long staging/verification feeds IWDG only for a previously confirmed healthy
   image with fresh M4 health and bounded progress. Initial authentication never
@@ -607,7 +620,8 @@ applications' unsafe-code forbids.
   Enable are blocked during maintenance. Previously authorized input must have a
   confirmed release before staging; disable alone is insufficient.
 - HTTP uses `/api/update/status` (GET) and authorize/begin/chunk/commit/cancel
-  (POST). Mutations require Origin `http://192.168.4.1`, binary Content-Type and
+  (POST). Mutations require Origin matching `http://<current-board-IPv4>` (no
+  arbitrary Host-header reflection), binary Content-Type and
   `X-GigaUSB-Update: 1`; after authorization they require the current token, and
   chunks require absolute offsets starting at 256. Requests are bounded to 4096
   bytes, manifests to 256. HTTP 202 is queue admission, not durable progress.
@@ -714,12 +728,82 @@ snapshot bursts.
 
 ## Wi-Fi and HTTP
 
-Networking is AP-only: start the open `GigaUSB` AP at `192.168.4.1` with
-leasehund DHCP. There is no station mode, router provisioning or credential
-saving. The dashboard has no SSID/password form or Wi-Fi API.
+Networking is station-first when valid credentials are present. Without saved
+credentials, or after a bounded failed join/DHCP attempt followed by confirmed
+cleanup, start the open `GigaUSB` setup AP at `192.168.4.1` with leasehund DHCP.
+Internet reachability is not required. Uncertain cleanup or AP startup is a
+radio fault, never falsely reported as a ready fallback. After station loss,
+invalidate health, allow a short recovery grace, make one bounded reconnect
+attempt, then fall back without deleting saved credentials.
 
-The open AP and unauthenticated, unencrypted HTTP are development security
-tradeoffs. Use a trusted environment; do not claim isolation or production security.
+M7 exclusively owns radio control, mode-aware link-state/wakeups, DHCP client/AP
+server and all configuration. M4 remains a diagnostic transport. Use one network
+stack; changing mode or IPv4 invalidates existing HTTP/SSE connections. The three
+HTTP workers remain independent of a missing USB-C serial client. The eight
+socket slots include the station DHCP client or AP DHCP server, not both as a
+permanent dual-interface design.
+
+### Wi-Fi configuration and persistence
+
+- The collapsed dashboard Wi-Fi panel sends requests only on explicit actions.
+  Check status, Save and connect, and two-step Forget are not automatic retries.
+  Changing networks can lose the response; reconcile read-only after reconnecting.
+  HTTP 202 means admission, not successful association, DHCP or persistence.
+- `GET /api/wifi/status` returns mode, current SSID/IP, last-known saved flag,
+  busy/operation counter, message and storage readiness; never a password.
+- `POST /api/wifi/connect` accepts JSON `{ssid,password}` (at most 512 bytes).
+  SSID is 1–32 UTF-8 bytes; do not trim. Password is empty for an open network,
+  otherwise 8–63 ASCII bytes. Unknown fields and trailing non-whitespace refuse.
+- `POST /api/wifi/forget` has an empty body. Both mutations require
+  `Content-Type: application/json`, `X-GigaUSB-Wifi: 1` and an Origin matching
+  the currently assigned board IPv4. Requests have five-second body deadlines.
+  These browser-intent checks do not authenticate a network client.
+- Join and obtain a DHCP lease before requesting persistence. Failed candidate
+  connections leave previously saved credentials unchanged. Apply/Forget are
+  serialized and rejected during OTA maintenance/authorization; OTA admission
+  likewise rejects in-progress Wi-Fi work. Expire only unused OTA authorization,
+  never queued Begin or active staging.
+- `wifi_credentials.rs` uses two 4-KiB banks with a 128-byte `GIGAWF01` record,
+  generation, CRC and commit last. The existing independent OTA actor is the sole
+  NOR writer for credentials too; HTTP cancellation cannot drop flash work.
+  Startup reads happen before that actor starts. Skip writes for identical data.
+- Unknown occupied or torn banks are never auto-erased. Retain decodable records for offline diagnosis, but suppress automatic credential
+  adoption when either bank is occupied and invalid. Fall back to setup/recovery
+  without erasing either bank; this prevents resurrecting an older network after
+  a corrupted newer Forget record. Further persistence requires offline recovery.
+  Post-mutation readback failure is uncertain, not proof the old record survives;
+  latch storage unavailable and require reset/recovery. Forget writes a tombstone,
+  not secure erasure. No private credential data belongs in status, logs, exports,
+  browser persistent storage or TanStack caches.
+- Credentials are unencrypted in NOR and traverse unencrypted HTTP. Use trusted
+  clients/networks. Station mode exposes the unauthenticated dashboard to reachable
+  LAN clients; do not claim client isolation, encryption or production security.
+- Vendor CYW43 explicitly clears station supplicant/MFP/WPA state before AP startup
+  and sets open/WPA2 BSS authentication. Its raw IOCTL/SDPCM payload logging is
+  redacted to avoid credential disclosure with `defmt` or `log`; see existing
+  `vendor/cyw43/PATCH.md`. Physical mode switching remains unqualified.
+
+No USB-C Wi-Fi mutation command or new IPC schema is introduced. USB-C Status can
+report the assigned network IP; use it or the router's lease list to locate the
+station dashboard. The setup AP is not a captive portal. Do not change the
+development Mac's Wi-Fi; hardware testing requires a separate AP/router client.
+
+Wi-Fi software checks passed: 221 native application tests, 219 web unit tests,
+73 Chromium fixtures, and separate per-core release Clippy/builds in both logging
+modes. Five vendor mock tests passed in default and `log` modes. Host `defmt`
+vendor tests cannot link without a native `_defmt_*` backend; the actual Thumb
+`defmt` firmware builds passed. Final identified frames are M7 18,312 bytes,
+M4 5,296 bytes and bootloader 4,640 bytes, not formal stack bounds. Both M7 modes
+retain over 140 KiB flash headroom; audit ELFs/evidence are under
+`target/wifi-review/`. Saved-network cold boot, wrong/unavailable network and DHCP
+fallback, link-loss recovery, credential writes/power cuts, watchdog timing and
+concurrent USB/network behavior remain hardware NOT RUN. No new images were
+flashed or production keys used for the software checks. A subsequent hardware
+attempt qualified scoped journal-sector erase/program/readback and restored that
+sector to FF. Fresh full-chip backup then exceeded its timeout and the probe
+reported `DEV_USB_COMM_ERR`; no OTA bootstrap was installed. Evidence is under
+`target/wifi-hardware-validation/`. Restore probe connectivity and complete fresh
+backups before any bootstrap writes.
 
 HTTP commands are queued: 202 is acceptance, not completion. Events use bounded,
 cursor-based SSE rather than periodic browser requests. All browser requests need
@@ -839,8 +923,8 @@ ELF. RTT is nonblocking; `panic-halt` does not emit a panic report.
 
 | Indication | Meaning |
 | --- | --- |
-| Slow white pulse | Starting AP/network services while the USB host is stopped |
-| Blue double pulse | GigaUSB AP available, USB host stopped |
+| Slow white pulse | Starting network services while the USB host is stopped |
+| Blue double pulse | Setup AP or station network available, USB host stopped |
 | Short yellow pulse | Host enabled, waiting for a USB device |
 | Fast yellow blink | USB attachment/enumeration |
 | Steady green | USB ready |
@@ -851,10 +935,10 @@ Priority is fault, enumeration, USB activity, USB ready/waiting, then AP startup
 or AP available with the host stopped. The running AP must not hide USB states:
 ready returns to steady green after each 80 ms cyan activity indication; waiting
 uses a 150 ms yellow pulse every second. Enumeration blinks yellow every 200 ms.
-With the host stopped, AP availability uses two 100 ms blue pulses in a two-second
-cycle; startup uses a 500 ms white pulse in that cycle. Faults use three 100 ms
-red pulses in a two-second cycle. There are no station join/connected or credential
-write patterns. AP availability is not a browser-connection or HTTP-success signal.
+With the host stopped, AP/station availability uses two 100 ms blue pulses in a
+two-second cycle; startup uses a 500 ms white pulse in that cycle. Faults use three
+100 ms red pulses in a two-second cycle. There are no separate credential-write
+patterns. Network availability is not a browser-connection or HTTP-success signal.
 Patterns are on/off RGB combinations, not PWM fades. The LED is informational;
 use dashboard/USB-C diagnostics for the exact state and failure reason.
 
