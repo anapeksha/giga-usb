@@ -21,10 +21,13 @@ runtime dependencies are added.
 ## Local station-to-AP security reset
 
 Separately from the upstream-derived SDIO correction, `src/control.rs` contains
-an application-requested local mode-transition fix; no upstream provenance is
-claimed for it. After bringing Wi-Fi up and before enabling AP mode, `start_ap`
-disables the station supplicant (`bsscfg:sup_wpa`, index 0), clears MFP to
-`MFP_NONE`, and sets station WPA authentication to `WPA_AUTH_DISABLED`.
+an application-requested local mode-transition fix. The supplicant ordering now
+matches merged Embassy PR #7705: after bringing Wi-Fi down, `start_ap` disables
+`bsscfg:sup_wpa` for index 0 before disabling APSTA and bringing Wi-Fi up again.
+The previous local ordering issued this iovar after APSTA was disabled; the GIGA
+radio returned status -7 and the runner panicked during bootstrap startup.
+Before enabling AP mode, the local reset also clears MFP to `MFP_NONE` and sets
+station WPA authentication to `WPA_AUTH_DISABLED`.
 `leave()` alone only sends Disassoc and does not clear those settings. AP BSS
 WPA authentication is then explicitly set for both open (`0`) and WPA2 (`0x0084`)
 APs, rather than leaving an open AP dependent on previous station settings.
@@ -34,8 +37,9 @@ operations; MFP uses the existing join iovar and `MFP_NONE` constant.
 The station-only `secure_network` atomic and runner link semantics are unchanged;
 this fix does not make station link events represent AP availability. It does not
 add rollback or cancellation guarantees to multi-command mode transitions.
-Firmware acceptance and physical secured-station-to-AP fallback remain unqualified:
-no hardware, client association, DHCP or HTTP validation was performed for this fix.
+Development bootstrap startup on the GIGA now reaches setup AP availability and
+application confirmation. Physical secured-station-to-AP fallback, client
+association, DHCP delivery and HTTP validation remain unqualified.
 
 ## Local Wi-Fi log payload redaction
 
@@ -56,6 +60,25 @@ The existing mocked control command-sequence tests remain the behavior regressio
 no source-string assertion or global test logger is added. Native default/`log`
 tests and Thumb `defmt` compilation check software behavior/buildability, not
 physical provisioning or an exhaustive runtime audit of radio firmware.
+
+## Local oversized receive-frame rejection
+
+`src/runner.rs` rejects data-channel BDC payloads larger than the channel MTU
+(1514 bytes) before borrowing a receive buffer. SDPCM framing and BDC optional
+header removal still run first; the limit applies to the resulting Ethernet
+frame, not the transport headers. Oversized frames are dropped whole, not
+truncated. The warning reports only length and preserves payload log redaction.
+No upstream provenance is claimed for this local fix.
+
+The runner regression calls the actual `Runner::rx` with constructed SDPCM/BDC
+frames and a bus mock that panics on any hardware access. It checks rejection of
+1515-, 1516- and 2000-byte payloads with and without BDC optional headers, no
+published rejected packets, all four receive slots remaining usable, exact valid
+payload delivery including the 1514-byte boundary, and rejection while full.
+Without the guard it reproduces the slice panic (1515 against 1514); with the guard
+all six native vendor tests pass in default and `log` modes using the manifest
+commands below. These are native software regressions, not OTA startup or radio
+hardware validation.
 
 ## Host regression tests
 
