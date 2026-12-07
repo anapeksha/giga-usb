@@ -255,6 +255,7 @@ test('trace filters decode fixture records; reconnect resets cursor without repl
     event: { transfer: { endpoint: 129, direction: 'in', bytes: 2, pid: 2, data: [1, 2] } },
   });
   await page.goto(appURL);
+
   const trace = page.getByRole('region', { name: 'USB trace records' });
   await expect(trace.getByText('Received · endpoint 129', { exact: true })).toBeVisible();
   const search = page.getByRole('searchbox', { name: 'Search USB trace', exact: true });
@@ -296,8 +297,12 @@ test('trace filters decode fixture records; reconnect resets cursor without repl
   await page.getByRole('combobox', { name: 'Direction', exact: true }).press('ArrowDown');
   await page.getByRole('option', { name: 'OUT', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Direction', exact: true })).toHaveValue('OUT');
-  await page.getByRole('combobox', { name: 'Transfer', exact: true }).fill('Control');
-  await page.getByRole('option', { name: 'Control', exact: true }).click();
+  const transfer = page.getByRole('combobox', { name: 'Transfer', exact: true });
+  await transfer.fill('Control');
+  await transfer.press('ArrowDown');
+  await expect(transfer).toHaveAttribute('aria-expanded', 'true');
+  await transfer.press('Enter');
+  await expect(transfer).toHaveValue('Control');
   await expect(trace.getByText('Received · endpoint 129', { exact: true })).toHaveCount(0);
   const details = trace.getByRole('button', { name: 'Sent · endpoint 0' });
   await details.focus();
