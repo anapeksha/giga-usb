@@ -14,6 +14,7 @@ test('gzip bundle renders dark, keyboard-operable and accessible', async ({
   const response = await page.goto(appURL);
   expect(response?.headers()['content-encoding']).toBe('gzip');
   await expect(page.getByRole('heading', { name: /^Giga\s?USB$/ })).toBeVisible();
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/);
   await expect(page.getByRole('button', { name: 'Disconnect', exact: true })).toBeVisible();
   expect(api.cursors.length).toBeGreaterThan(0);
   expect(
@@ -292,6 +293,7 @@ test('trace filters decode fixture records; reconnect resets cursor without repl
   await page.getByRole('combobox', { name: 'Direction', exact: true }).fill('OUT');
   await expect(page.getByRole('listbox')).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole('combobox', { name: 'Direction', exact: true }).press('ArrowDown');
   await page.getByRole('option', { name: 'OUT', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Direction', exact: true })).toHaveValue('OUT');
   await page.getByRole('combobox', { name: 'Transfer', exact: true }).fill('Control');
@@ -313,16 +315,22 @@ test('trace filters decode fixture records; reconnect resets cursor without repl
     .poll(() => Object.fromEntries(api.traceRequests.at(-1) ?? []))
     .toMatchObject({ endpoint: '0', direction: 'out', kind: 'control', errors: 'true' });
   const colors = await page.getByRole('checkbox', { name: 'Errors only' }).evaluate((input) => {
-    const root = input.parentElement!;
-    const control = root.querySelector('.size-4')!;
-    const style = getComputedStyle(control);
+    const label = input.closest('label')!;
+    const style = getComputedStyle(input);
+    const probe = document.createElement('span');
+    probe.style.backgroundColor = 'var(--destructive)';
+    label.append(probe);
+    const destructive = getComputedStyle(probe).backgroundColor;
+    probe.remove();
     return {
       border: style.borderColor,
       background: style.backgroundColor,
-      label: getComputedStyle(root.querySelector('label')!).color,
+      destructive,
+      label: getComputedStyle(label).color,
     };
   });
   expect(colors.border).toBe(colors.background);
+  expect(colors.background).toBe(colors.destructive);
   expect(colors.label).not.toBe(colors.background);
   await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
   api.cursors.length = 0;
@@ -621,6 +629,9 @@ for (const width of [320, 375, 1280]) {
     await page.goto(appURL);
     const disconnect = page.getByRole('button', { name: 'Disconnect', exact: true });
     await disconnect.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(disconnect).toBeFocused();
     await expect(page.getByRole('tooltip')).toContainText(
       'Disconnecting leaves the USB host running',
     );

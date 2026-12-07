@@ -90,7 +90,7 @@ export function traceColumns(props: {
           value={cell.row.original.records
             .map(traceRecordKey)
             .filter((key) => props.expanded().has(key))}
-          onChange={(values) =>
+          onValueChange={(values) =>
             props.setExpanded((previous) => {
               const next = new Set(previous);
               for (const record of cell.row.original.records) {

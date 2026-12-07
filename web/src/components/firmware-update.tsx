@@ -151,7 +151,7 @@ export function FirmwareUpdate(props: {
                   <Progress
                     aria-label="Update progress"
                     value={s().offset}
-                    maxValue={s().total}
+                    max={s().total}
                     class="my-2 max-w-md"
                   />
                 </Show>

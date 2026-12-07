@@ -2,7 +2,8 @@ import { useMutation } from '@tanstack/solid-query';
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ui/accordion';
 import { Button } from './ui/button';
-import { TextField, TextFieldInput, TextFieldLabel } from './ui/text-field';
+import { Field, FieldLabel } from './ui/field';
+import { Input } from './ui/input';
 import { credentialError, wifiRequest, type WifiStatus } from '../lib/wifi';
 
 export function WifiSettings(props: {
@@ -94,14 +95,28 @@ export function WifiSettings(props: {
             Use a trusted network. Credentials are stored on the board, not encrypted.
           </p>
           <div class="grid max-w-md gap-3">
-            <TextField value={ssid()} onChange={setSsid} disabled={disabled()}>
-              <TextFieldLabel>Network name (SSID)</TextFieldLabel>
-              <TextFieldInput autocomplete="off" spellcheck={false} />
-            </TextField>
-            <TextField value={password()} onChange={setPassword} disabled={disabled()}>
-              <TextFieldLabel>Wi-Fi password</TextFieldLabel>
-              <TextFieldInput type="password" autocomplete="off" />
-            </TextField>
+            <Field>
+              <FieldLabel for="wifi-ssid">Network name (SSID)</FieldLabel>
+              <Input
+                id="wifi-ssid"
+                value={ssid()}
+                onValueChange={setSsid}
+                disabled={disabled()}
+                autocomplete="off"
+                spellcheck={false}
+              />
+            </Field>
+            <Field>
+              <FieldLabel for="wifi-password">Wi-Fi password</FieldLabel>
+              <Input
+                id="wifi-password"
+                value={password()}
+                onValueChange={setPassword}
+                disabled={disabled()}
+                type="password"
+                autocomplete="off"
+              />
+            </Field>
             <p class="text-sm text-muted-foreground">
               Leave the password empty for an open network.
             </p>

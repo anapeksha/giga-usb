@@ -863,8 +863,27 @@ supported peer range (`>=4.8.4 <6.1.0`); retain TypeScript 5.9 until the lint
 integration supports upgrading. Do not force incompatible peers or use a preview
 compiler for release checks. No separate PostCSS pipeline or root JavaScript application modules.
 The dashboard uses Solid 2.0.5, `@solidjs/web` and the official
-`@solidjs/vite-plugin` 3.0.1, with TanStack Query 6.0.0-rc.6 and Kobalte 2.1.0.
-Keep these migration-sensitive versions pinned and install without peer overrides.
+`@solidjs/vite-plugin` 3.0.1, with TanStack Query 6.0.0-rc.6 and UI SDK
+`@ui-sdk/{core,solid}` 0.1.0-beta.24. Keep these migration-sensitive versions
+pinned and install without peer overrides. Solid UI requires Tailwind 4.3 or
+newer; keep its Vite plugin on the matching version.
+
+Follow https://www.solid-ui.com/docs/installation/ and its Solid 2 migration
+guide. `web/components.json` records the nova preset and component aliases;
+Vite resolves `~/*` from `tsconfig.json` through `resolve.tsconfigPaths`.
+`web/src/styles.css` imports Tailwind and generated `solid-ui.css`, which owns
+theme mappings and shared animations. Put product color overrides in
+`styles.css` as complete CSS colors, not legacy HSL channel values. Keep `.dark`
+on `<html>`. Geist is bundled offline and its OFL notice is included in the UI.
+
+From `web/`, use `npx solidui-cli@1.0.0 add COMPONENT --yes` to add components.
+Initialization is `npx solidui-cli@1.0.0 init --yes --css src/styles.css --alias '~'`;
+do not force reinitialization over custom styles. Replacing components with
+`--overwrite` requires reviewing and retaining application customizations such
+as loading indicators, disabled-but-focusable tooltips and table scrolling.
+Components use UI SDK's `render`, `onValueChange` and `onCheckedChange` APIs,
+not the previous Kobalte `as` and collection callbacks. Keep small local layout
+components where the migration guide permits them; do not reinstall Kobalte.
 The published Solid Table/Virtual adapters still depend on removed Solid 1 APIs;
 small local adapters in `web/src/lib/{table,virtualizer}.ts` use their pinned,
 framework-independent cores. Preserve dynamic measurement, anchoring, cleanup

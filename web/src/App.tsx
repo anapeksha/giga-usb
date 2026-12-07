@@ -3,6 +3,7 @@ import { WifiSettings } from './components/wifi-settings';
 import { FirmwareUpdate } from './components/firmware-update';
 import { StorageFileTree } from './components/storage-file-tree';
 import usbIdsLicense from '../../USB-IDS-LICENSE.txt?raw';
+import geistLicense from '@fontsource-variable/geist/LICENSE?raw';
 import {
   Accordion,
   AccordionItem,
@@ -16,7 +17,7 @@ import { Topology, Hid } from './components/topology';
 import { Trace } from './components/trace';
 import { decodeSetup } from './lib/trace';
 import { Toaster } from './components/ui/sonner';
-import { Callout } from './components/ui/callout';
+import { Alert } from './components/ui/alert';
 import { Flex } from './components/ui/flex';
 import { Separator } from './components/ui/separator';
 import { Skeleton } from './components/ui/skeleton';
@@ -48,9 +49,13 @@ export default function App() {
           </span>
           <Tooltip>
             <TooltipTrigger
-              as={Button}
-              loading={http.isLoading()}
-              onClick={() => void http.toggleConnection()}
+              render={(partProps) => (
+                <Button
+                  {...partProps}
+                  loading={http.isLoading()}
+                  onClick={() => void http.toggleConnection()}
+                />
+              )}
             >
               {http.busy() ? 'Cancel connection' : http.connected() ? 'Disconnect' : 'Connect'}
             </TooltipTrigger>
@@ -109,8 +114,7 @@ export default function App() {
                   fallback={
                     <Skeleton
                       aria-hidden="true"
-                      height={20}
-                      width={144}
+                      style={{ height: '20px', width: '144px' }}
                       class="max-w-full rounded"
                     />
                   }
@@ -131,8 +135,7 @@ export default function App() {
                   fallback={
                     <Skeleton
                       aria-hidden="true"
-                      height={20}
-                      width={96}
+                      style={{ height: '20px', width: '96px' }}
                       class="max-w-full rounded"
                     />
                   }
@@ -151,8 +154,7 @@ export default function App() {
                   fallback={
                     <Skeleton
                       aria-hidden="true"
-                      height={20}
-                      width={48}
+                      style={{ height: '20px', width: '48px' }}
                       class="max-w-full rounded"
                     />
                   }
@@ -165,9 +167,9 @@ export default function App() {
         </CardContent>
       </Card>
       <Show when={http.notice().error && http.notice().message}>
-        <Callout role="alert" aria-live="off" variant="error" class="my-4 text-sm">
+        <Alert role="alert" aria-live="off" variant="destructive" class="my-4 text-sm">
           {http.notice().message}
-        </Callout>
+        </Alert>
       </Show>
       <Card class="my-5">
         <CardContent class="p-5">
@@ -251,12 +253,12 @@ export default function App() {
                       <Show
                         when={proxy().release !== 'failed'}
                         fallback={
-                          <Callout variant="error" role="alert">
+                          <Alert variant="destructive" role="alert">
                             <p>Input release unconfirmed</p>
                             <p>
                               Reset or power-cycle the board to restore USB-C. Reset USB won’t help.
                             </p>
-                          </Callout>
+                          </Alert>
                         }
                       >
                         {proxy().release === 'released'
@@ -322,10 +324,8 @@ export default function App() {
                     on={http.readinessKey()}
                     fallback={
                       <Skeleton
-                        as="span"
                         aria-hidden="true"
-                        height={32}
-                        width={80}
+                        style={{ height: '32px', width: '80px' }}
                         class="block max-w-full rounded"
                       />
                     }
@@ -408,9 +408,9 @@ export default function App() {
                   List files
                 </Button>
                 <Show when={state().storageError}>
-                  <Callout variant="error" role="alert" class="my-3 text-sm">
+                  <Alert variant="destructive" role="alert" class="my-3 text-sm">
                     {state().storageError}
-                  </Callout>
+                  </Alert>
                 </Show>
                 <Show when={storage().fat32}>
                   <StorageFileTree
@@ -458,6 +458,10 @@ export default function App() {
           USB ID database notices
         </summary>
         <pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap">{usbIdsLicense}</pre>
+      </details>
+      <details class="mt-3 text-sm text-muted-foreground">
+        <summary class="cursor-pointer rounded focus-visible:outline-2">Font license</summary>
+        <pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap">{geistLicense}</pre>
       </details>
     </main>
   );

@@ -1,4 +1,4 @@
-import * as Collapsible from '@kobalte/core/collapsible';
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from './ui/collapsible';
 import { createUniqueId, For, Show } from 'solid-js';
 import type { HostPayloads } from '../lib/protocol';
 import { DOWNLOAD_LIMIT } from '../lib/storage';
@@ -37,11 +37,9 @@ export function StorageFileTree(props: {
 }) {
   const id = createUniqueId();
   return (
-    <Collapsible.Root defaultOpen class="mt-3 min-w-0 rounded-md border p-2">
-      <Collapsible.Trigger
-        as={Button}
-        variant="ghost"
-        size="sm"
+    <Collapsible defaultOpen class="mt-3 min-w-0 rounded-md border p-2">
+      <CollapsibleTrigger
+        render={(partProps) => <Button {...partProps} variant="ghost" size="sm" />}
         class="group w-full justify-start"
         aria-label="FAT32 root"
       >
@@ -51,15 +49,15 @@ export function StorageFileTree(props: {
           fill="none"
           stroke="currentColor"
           stroke-width="2"
-          class="transition-transform group-data-expanded:rotate-90"
+          class="transition-transform group-data-open:rotate-90"
         >
           <path d="m9 6 6 6-6 6" />
         </svg>
         <EntryIcon directory />
         <span class="font-mono">/</span>
         <span class="text-muted-foreground">FAT32 root</span>
-      </Collapsible.Trigger>
-      <Collapsible.Content>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
         <ul aria-label="Root files" class="ml-4 min-w-0 border-l pl-2">
           <For
             each={props.files}
@@ -104,7 +102,7 @@ export function StorageFileTree(props: {
             )}
           </For>
         </ul>
-      </Collapsible.Content>
-    </Collapsible.Root>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }

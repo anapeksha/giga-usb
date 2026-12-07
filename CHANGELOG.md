@@ -35,6 +35,9 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   scroll anchoring and column controls through local adapters to TanStack cores.
 - Moved Wi-Fi and firmware-update settings below the USB trace, with shared
   accordion, file-input and progress components.
+- Adopted solid-ui's Solid 2 installation and migration flow: UI SDK components,
+  CLI configuration, generated theme CSS and offline Geist font with its license.
+  Kobalte and obsolete field wrappers have been removed.
 - OTA health checks support station DHCP or the setup AP within one startup
   deadline; mutation Origin checks follow the board's currently assigned IP.
 - M7 uses size-optimized release code generation to retain flash headroom with

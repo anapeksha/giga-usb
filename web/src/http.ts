@@ -104,7 +104,7 @@ export function createHttpController() {
   const [streamError, setStreamError] = createSignal('');
   const resetTrace = () => {
     void client.cancelQueries({ queryKey: ['events', sessionId()] });
-    setConnected(false);
+    // A filter replacement preserves the session; only an interruption disconnects it.
     cursors.trace = 0;
     setTraceDropped(0);
     traceHistory = [];

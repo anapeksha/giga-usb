@@ -54,7 +54,6 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
     { defer: true },
   );
   let viewport!: HTMLDivElement;
-  let columnsTrigger: HTMLButtonElement | undefined;
   let committedRows: ReturnType<typeof rows> = [];
   let anchor: { key: string; offset: number; record?: string; recordOffset?: number } | undefined;
   let revision = 0;
@@ -174,24 +173,18 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
   return (
     <>
       <div class="mb-3 flex justify-end">
-        <DropdownMenu placement="bottom-end" modal={false}>
+        <DropdownMenu modal={false}>
           <DropdownMenuTrigger
-            ref={columnsTrigger}
-            as={Button<'button'>}
-            variant="outline"
-            size="sm"
+            render={(partProps) => <Button {...partProps} variant="outline" size="sm" />}
           >
             Columns
           </DropdownMenuTrigger>
-          <DropdownMenuContent
-            aria-label="Trace columns"
-            onEscapeKeyDown={() => columnsTrigger?.focus({ preventScroll: true })}
-          >
+          <DropdownMenuContent aria-label="Trace columns" side="bottom" align="end">
             <For each={table.getAllLeafColumns().filter((column) => column.getCanHide())}>
               {(column) => (
                 <DropdownMenuCheckboxItem
                   checked={column.getIsVisible()}
-                  onChange={(visible) => {
+                  onCheckedChange={(visible) => {
                     rememberAnchor();
                     column.toggleVisibility(visible);
                   }}

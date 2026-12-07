@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import type { ProtocolRecord } from '../lib/protocol';
 import type { TraceFilterInput } from '../lib/http';
 import { TraceDataTable } from './trace-data-table';
@@ -6,24 +6,16 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from './ui/
 import { Button } from './ui/button';
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from './ui/accordion';
 import { Checkbox } from './ui/checkbox';
-import { Callout } from './ui/callout';
-import { TextField, TextFieldInput, TextFieldLabel } from './ui/text-field';
-import {
-  NumberField,
-  NumberFieldLabel,
-  NumberFieldGroup,
-  NumberFieldInput,
-  NumberFieldErrorMessage,
-} from './ui/number-field';
+import { Alert } from './ui/alert';
+import { Field, FieldLabel, FieldError } from './ui/field';
+import { Input } from './ui/input';
 import {
   Combobox,
-  ComboboxControl,
   ComboboxInput,
-  ComboboxTrigger,
   ComboboxContent,
   ComboboxItem,
-  ComboboxItemLabel,
-  ComboboxItemIndicator,
+  ComboboxItemText,
+  ComboboxList,
 } from './ui/combobox';
 
 function TraceFilter(props: {
@@ -36,26 +28,27 @@ function TraceFilter(props: {
   return (
     <Combobox
       disabled={props.disabled}
-      options={props.options}
+
       value={props.value || 'All'}
-      onChange={(value) => props.onChange(value === 'All' ? '' : (value ?? ''))}
-      itemComponent={(item) => (
-        <ComboboxItem item={item.item}>
-          <ComboboxItemLabel>{item.item.rawValue}</ComboboxItemLabel>
-          <ComboboxItemIndicator />
-        </ComboboxItem>
-      )}
+      onValueChange={(value) => props.onChange(value === 'All' ? '' : (value ?? ''))}
     >
       <div class="grid w-40 gap-1">
         <label class="h-4 text-xs leading-4 text-muted-foreground" for={`trace-${props.label}`}>
           {props.label}
         </label>
-        <ComboboxControl>
-          <ComboboxInput id={`trace-${props.label}`} />
-          <ComboboxTrigger aria-label={`Show ${props.label.toLowerCase()} options`} />
-        </ComboboxControl>
+        <ComboboxInput id={`trace-${props.label}`} />
       </div>
-      <ComboboxContent />
+      <ComboboxContent>
+        <ComboboxList>
+          <For each={props.options}>
+            {(option) => (
+              <ComboboxItem value={option} label={option}>
+                <ComboboxItemText>{option}</ComboboxItemText>
+              </ComboboxItem>
+            )}
+          </For>
+        </ComboboxList>
+      </ComboboxContent>
     </Combobox>
   );
 }
@@ -133,7 +126,7 @@ export function Trace(props: {
       </CardHeader>
       <CardContent>
         <Show when={props.transportDropped > 0 || props.hostDropped > 0}>
-          <Callout variant="warning" class="mb-4 text-sm">
+          <Alert class="mb-4 border-warning-foreground text-warning-foreground">
             Some activity records are missing.
             <Accordion collapsible>
               <AccordionItem value="loss">
@@ -144,35 +137,39 @@ export function Trace(props: {
                 </AccordionContent>
               </AccordionItem>
             </Accordion>
-          </Callout>
+          </Alert>
         </Show>
         <fieldset
           disabled={filtersDisabled()}
           class="mb-4 flex flex-wrap items-start gap-3"
           aria-label="Trace filters"
         >
-          <NumberField
-            class="grid w-40 gap-1"
-            disabled={filtersDisabled()}
-            value={endpoint()}
-            onChange={setEndpoint}
-            minValue={0}
-            maxValue={255}
-            step={1}
-            format={false}
-            changeOnWheel={false}
-            validationState={endpointInvalid() ? 'invalid' : 'valid'}
-          >
-            <NumberFieldLabel class="h-4 text-xs leading-4 font-normal text-muted-foreground">
+          <Field class="grid w-40 gap-1" data-invalid={endpointInvalid() || undefined}>
+            <FieldLabel
+              for="trace-endpoint"
+              class="h-4 text-xs leading-4 font-normal text-muted-foreground"
+            >
               Endpoint
-            </NumberFieldLabel>
-            <NumberFieldGroup>
-              <NumberFieldInput placeholder="All" />
-            </NumberFieldGroup>
-            <NumberFieldErrorMessage>
-              Enter a whole number from 0 to 255, or clear for all.
-            </NumberFieldErrorMessage>
-          </NumberField>
+            </FieldLabel>
+            <Input
+              id="trace-endpoint"
+              type="number"
+              min={0}
+              max={255}
+              step={1}
+              placeholder="All"
+              disabled={filtersDisabled()}
+              value={endpoint()}
+              onValueChange={setEndpoint}
+              aria-invalid={endpointInvalid() ? 'true' : 'false'}
+              aria-describedby={endpointInvalid() ? 'trace-endpoint-error' : undefined}
+            />
+            <Show when={endpointInvalid()}>
+              <FieldError id="trace-endpoint-error">
+                Enter a whole number from 0 to 255, or clear for all.
+              </FieldError>
+            </Show>
+          </Field>
           <TraceFilter
             disabled={filtersDisabled()}
             label="Direction"
@@ -187,28 +184,33 @@ export function Trace(props: {
             value={kind()}
             onChange={setKind}
           />
-          <TextField
-            class="grid min-w-0 w-full gap-1 sm:w-64"
-            disabled={filtersDisabled()}
-            value={search()}
-            onChange={setSearch}
-          >
-            <TextFieldLabel class="h-4 text-xs leading-4 font-normal text-muted-foreground">
+          <Field class="grid min-w-0 w-full gap-1 sm:w-64">
+            <FieldLabel
+              for="trace-search"
+              class="h-4 text-xs leading-4 font-normal text-muted-foreground"
+            >
               Search USB trace
-            </TextFieldLabel>
-            <TextFieldInput type="search" placeholder="Summary, SETUP or hex bytes" />
-          </TextField>
+            </FieldLabel>
+            <Input
+              id="trace-search"
+              disabled={filtersDisabled()}
+              value={search()}
+              onValueChange={setSearch}
+              type="search"
+              placeholder="Summary, SETUP or hex bytes"
+            />
+          </Field>
           <div class="grid gap-1">
             <span aria-hidden="true" class="h-4" />
-            <Checkbox
-              class="h-10"
-              destructive
-              disabled={filtersDisabled()}
-              checked={errors()}
-              onChange={setErrors}
-            >
+            <FieldLabel class="flex h-8 items-center gap-2">
+              <Checkbox
+                class="[--primary:var(--destructive)] [--ring:var(--destructive)]"
+                disabled={filtersDisabled()}
+                checked={errors()}
+                onCheckedChange={(checked) => setErrors(checked === true)}
+              />
               Errors only
-            </Checkbox>
+            </FieldLabel>
           </div>
         </fieldset>
         <p class="mb-3 text-xs text-muted-foreground">Searches recent board history.</p>
@@ -223,7 +225,7 @@ export function Trace(props: {
           </p>
         </Show>
         <Show when={props.traceError}>
-          <Callout variant="error" class="mb-3 text-sm" role="alert">
+          <Alert variant="destructive" class="mb-3 text-sm" role="alert">
             {props.traceError}{' '}
             <Button
               size="sm"
@@ -233,7 +235,7 @@ export function Trace(props: {
             >
               Retry search
             </Button>
-          </Callout>
+          </Alert>
         </Show>
         <TraceDataTable records={records()} resetKey={filterKey()} />
         <p class="mt-3 text-xs text-muted-foreground">
