@@ -14,6 +14,7 @@ test('gzip bundle renders dark, keyboard-operable and accessible', async ({
   const response = await page.goto(appURL);
   expect(response?.headers()['content-encoding']).toBe('gzip');
   await expect(page.getByRole('heading', { name: /^Giga\s?USB$/ })).toBeVisible();
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/);
   await expect(page.getByRole('button', { name: 'Disconnect', exact: true })).toBeVisible();
   expect(api.cursors.length).toBeGreaterThan(0);
   expect(
@@ -25,6 +26,42 @@ test('gzip bundle renders dark, keyboard-operable and accessible', async ({
     await page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor),
   ).not.toBe('rgb(255, 255, 255)');
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test('board settings follow USB trace and both accordions are keyboard operable', async ({
+  page,
+  appURL,
+}) => {
+  await page.goto(appURL);
+  const settings = page.getByRole('region', { name: 'Board settings' });
+  expect(
+    await page
+      .getByText('USB trace', { exact: true })
+      .evaluate(
+        (element) =>
+          !!(
+            element.compareDocumentPosition(
+              document.querySelector('[aria-label="Board settings"]')!,
+            ) & Node.DOCUMENT_POSITION_FOLLOWING
+          ),
+      ),
+  ).toBe(true);
+  const wifi = settings.getByRole('button', { name: 'Wi-Fi', exact: true });
+  const firmware = settings.getByRole('button', { name: 'Firmware update', exact: true });
+  await expect(wifi).toHaveAttribute('aria-expanded', 'false');
+  await expect(firmware).toHaveAttribute('aria-expanded', 'false');
+  await wifi.focus();
+  await page.keyboard.press('Enter');
+  await firmware.focus();
+  await page.keyboard.press('Space');
+  await expect(wifi).toHaveAttribute('aria-expanded', 'true');
+  await expect(firmware).toHaveAttribute('aria-expanded', 'true');
+  await expect(settings.getByLabel('Wi-Fi password', { exact: true })).toBeVisible();
+  await expect(settings.getByLabel('OTA file')).toBeVisible();
+  await expect(settings.getByLabel('OTA file')).toHaveAttribute('accept', '.bin');
+  expect(
+    (await new AxeBuilder({ page }).include('[aria-label="Board settings"]').analyze()).violations,
+  ).toEqual([]);
 });
 
 test('status failure does not block streaming; acceptance is not execution and queue-full is not retried', async ({
@@ -57,6 +94,7 @@ test('status failure does not block streaming; acceptance is not execution and q
 
 test('connecting can be cancelled while requests are pending', async ({ page, api, appURL }) => {
   api.pending = true;
+
   await page.goto(appURL);
   const cancel = page.getByRole('button', { name: 'Cancel connection' });
   await expect(cancel).toHaveAttribute('aria-busy', 'true');
@@ -217,6 +255,7 @@ test('trace filters decode fixture records; reconnect resets cursor without repl
     event: { transfer: { endpoint: 129, direction: 'in', bytes: 2, pid: 2, data: [1, 2] } },
   });
   await page.goto(appURL);
+
   const trace = page.getByRole('region', { name: 'USB trace records' });
   await expect(trace.getByText('Received · endpoint 129', { exact: true })).toBeVisible();
   const search = page.getByRole('searchbox', { name: 'Search USB trace', exact: true });
@@ -255,10 +294,15 @@ test('trace filters decode fixture records; reconnect resets cursor without repl
   await page.getByRole('combobox', { name: 'Direction', exact: true }).fill('OUT');
   await expect(page.getByRole('listbox')).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole('combobox', { name: 'Direction', exact: true }).press('ArrowDown');
   await page.getByRole('option', { name: 'OUT', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Direction', exact: true })).toHaveValue('OUT');
-  await page.getByRole('combobox', { name: 'Transfer', exact: true }).fill('Control');
-  await page.getByRole('option', { name: 'Control', exact: true }).click();
+  const transfer = page.getByRole('combobox', { name: 'Transfer', exact: true });
+  await transfer.fill('Control');
+  await transfer.press('ArrowDown');
+  await expect(transfer).toHaveAttribute('aria-expanded', 'true');
+  await transfer.press('Enter');
+  await expect(transfer).toHaveValue('Control');
   await expect(trace.getByText('Received · endpoint 129', { exact: true })).toHaveCount(0);
   const details = trace.getByRole('button', { name: 'Sent · endpoint 0' });
   await details.focus();
@@ -276,16 +320,22 @@ test('trace filters decode fixture records; reconnect resets cursor without repl
     .poll(() => Object.fromEntries(api.traceRequests.at(-1) ?? []))
     .toMatchObject({ endpoint: '0', direction: 'out', kind: 'control', errors: 'true' });
   const colors = await page.getByRole('checkbox', { name: 'Errors only' }).evaluate((input) => {
-    const root = input.parentElement!;
-    const control = root.querySelector('.size-4')!;
-    const style = getComputedStyle(control);
+    const label = input.closest('label')!;
+    const style = getComputedStyle(input);
+    const probe = document.createElement('span');
+    probe.style.backgroundColor = 'var(--destructive)';
+    label.append(probe);
+    const destructive = getComputedStyle(probe).backgroundColor;
+    probe.remove();
     return {
       border: style.borderColor,
       background: style.backgroundColor,
-      label: getComputedStyle(root.querySelector('label')!).color,
+      destructive,
+      label: getComputedStyle(label).color,
     };
   });
   expect(colors.border).toBe(colors.background);
+  expect(colors.background).toBe(colors.destructive);
   expect(colors.label).not.toBe(colors.background);
   await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
   api.cursors.length = 0;
@@ -584,6 +634,9 @@ for (const width of [320, 375, 1280]) {
     await page.goto(appURL);
     const disconnect = page.getByRole('button', { name: 'Disconnect', exact: true });
     await disconnect.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(disconnect).toBeFocused();
     await expect(page.getByRole('tooltip')).toContainText(
       'Disconnecting leaves the USB host running',
     );

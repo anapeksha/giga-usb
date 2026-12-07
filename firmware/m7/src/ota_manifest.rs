@@ -144,6 +144,17 @@ impl Manifest {
         self.build_id() == BUILD_ID
     }
 
+    pub fn check_candidate(&self, running: &Self) -> Result<(), &'static str> {
+        if self.build_id() == running.build_id() {
+            return Err("candidate must have a distinct build ID");
+        }
+        // Hash-selected metadata must distinguish the old and new dashboards.
+        if self.active_hash() == running.active_hash() {
+            return Err("candidate must have a distinct ACTIVE hash");
+        }
+        Ok(())
+    }
+
     pub fn bytes(&self) -> &[u8; MANIFEST_LENGTH] {
         &self.bytes
     }
@@ -263,6 +274,31 @@ mod tests {
         let signature = key.sign(&Manifest::signing_digest(&reserved));
         reserved[SIGNED_LENGTH..].copy_from_slice(&signature.to_bytes());
         assert_eq!(Manifest::verify(&reserved, &public), Err(Error::Format));
+    }
+
+    #[test]
+    fn candidate_requires_distinct_build_id_and_active_hash() {
+        let (bytes, public) = signed();
+        let running = Manifest::verify(&bytes, &public).unwrap();
+        let key = SigningKey::from_bytes(&[0x53; 32]);
+        for (different_id, different_hash, accepted) in [
+            (false, false, false),
+            (false, true, false),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            let mut bytes = bytes;
+            if different_id {
+                bytes[BUILD_ID_OFFSET + 8] = b'b';
+            }
+            if different_hash {
+                bytes[40] ^= 1;
+            }
+            let signature = key.sign(&Manifest::signing_digest(&bytes));
+            bytes[SIGNED_LENGTH..].copy_from_slice(&signature.to_bytes());
+            let candidate = Manifest::verify(&bytes, &public).unwrap();
+            assert_eq!(candidate.check_candidate(&running).is_ok(), accepted);
+        }
     }
 
     #[test]

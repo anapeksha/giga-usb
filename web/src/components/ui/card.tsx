@@ -1,43 +1,85 @@
-import type { Component, ComponentProps } from 'solid-js';
-import { splitProps } from 'solid-js';
+import { type ComponentProps } from '@solidjs/web';
+import { merge, omit } from 'solid-js';
 
 import { cn } from '~/lib/utils';
 
-const Card: Component<ComponentProps<'div'>> = (props) => {
-  const [local, others] = splitProps(props, ['class']);
+type CardProps = ComponentProps<'div'> & {
+  size?: 'default' | 'sm';
+};
+
+const Card = (props: CardProps) => {
+  const local = merge({ size: 'default' } as const, props);
+  const others = omit(props, 'class', 'size');
   return (
     <div
-      class={cn('rounded-lg border bg-card text-card-foreground shadow-xs', local.class)}
+      class={cn(
+        'gap-(--card-spacing) overflow-hidden rounded-xl bg-card py-(--card-spacing) text-sm text-card-foreground ring-1 ring-foreground/10 [--card-spacing:--spacing(4)] has-data-[slot=card-footer]:pb-0 has-[>img:first-child]:pt-0 data-[size=sm]:[--card-spacing:--spacing(3)] data-[size=sm]:has-data-[slot=card-footer]:pb-0 *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl group/card flex flex-col',
+        local.class,
+      )}
+      data-size={local.size}
+      data-slot="card"
       {...others}
     />
   );
 };
 
-const CardHeader: Component<ComponentProps<'div'>> = (props) => {
-  const [local, others] = splitProps(props, ['class']);
-  return <div class={cn('flex flex-col space-y-1.5 p-6', local.class)} {...others} />;
-};
+const CardHeader = (props: ComponentProps<'div'>) => (
+  <div
+    data-slot="card-header"
+    {...props}
+    class={cn(
+      'gap-1 rounded-t-xl px-(--card-spacing) [.border-b]:pb-(--card-spacing) group/card-header @container/card-header grid auto-rows-min items-start has-data-[slot=card-action]:grid-cols-[1fr_auto] has-data-[slot=card-description]:grid-rows-[auto_auto]',
+      props.class,
+    )}
+  />
+);
 
-const CardTitle: Component<ComponentProps<'h2'>> = (props) => {
-  const [local, others] = splitProps(props, ['class']);
-  return (
-    <h2 class={cn('text-lg font-semibold leading-none tracking-tight', local.class)} {...others} />
-  );
-};
+const CardTitle = (props: ComponentProps<'div'>) => (
+  <div
+    data-slot="card-title"
+    {...props}
+    class={cn('text-base leading-snug font-medium group-data-[size=sm]/card:text-sm', props.class)}
+  />
+);
 
-const CardDescription: Component<ComponentProps<'p'>> = (props) => {
-  const [local, others] = splitProps(props, ['class']);
-  return <p class={cn('text-sm text-muted-foreground', local.class)} {...others} />;
-};
+const CardDescription = (props: ComponentProps<'div'>) => (
+  <div
+    data-slot="card-description"
+    {...props}
+    class={cn('text-sm text-muted-foreground', props.class)}
+  />
+);
 
-const CardContent: Component<ComponentProps<'div'>> = (props) => {
-  const [local, others] = splitProps(props, ['class']);
-  return <div class={cn('p-6 pt-0', local.class)} {...others} />;
-};
+const CardAction = (props: ComponentProps<'div'>) => (
+  <div
+    data-slot="card-action"
+    {...props}
+    class={cn('col-start-2 row-span-2 row-start-1 self-start justify-self-end', props.class)}
+  />
+);
 
-const CardFooter: Component<ComponentProps<'div'>> = (props) => {
-  const [local, others] = splitProps(props, ['class']);
-  return <div class={cn('flex items-center p-6 pt-0', local.class)} {...others} />;
-};
+const CardContent = (props: ComponentProps<'div'>) => (
+  <div data-slot="card-content" {...props} class={cn('px-(--card-spacing)', props.class)} />
+);
 
-export { Card, CardHeader, CardFooter, CardTitle, CardDescription, CardContent };
+const CardFooter = (props: ComponentProps<'div'>) => (
+  <div
+    data-slot="card-footer"
+    {...props}
+    class={cn(
+      'rounded-b-xl border-t bg-muted/50 p-(--card-spacing) flex items-center',
+      props.class,
+    )}
+  />
+);
+
+export {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  type CardProps,
+};

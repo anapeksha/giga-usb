@@ -127,7 +127,8 @@ test('lost POST response is unknown and is never retried', async ({ page, appURL
       'Request outcome unknown. It may still run on the board; reconnect and check status.',
       { exact: true },
     ),
-  ).toBeVisible();
+    // A reset can remain pending until the client's eight-second request deadline.
+  ).toBeVisible({ timeout: 10000 });
   await page.waitForTimeout(600);
   expect(posts).toBe(1);
 });

@@ -642,11 +642,54 @@ that unrepresented ranges are erased. First provisioning is not power-fail-safe.
 
 Local artifacts are built by `node web/src/ota/local.ts --output ABSOLUTE_NEW_TARGET_DIRECTORY
 [--defmt]`. This does not access the board. Retain the exact A/B pair, public key,
-ELFs and checksums; keep its private test key local and never publish it. Current
-qualification is software/model/offline-artifact validation only. Bootstrap,
-watchdog timing, trial confirmation, upload delivery, repeated power cuts,
-physical rollback, and concurrent USB/AP behavior remain hardware NOT RUN.
-Retain SWD recovery and do not describe these images as a validated release.
+ELFs and checksums; keep its private test key local and never publish it.
+Development bootstrap provisioning and initial application confirmation have now
+been observed as recorded below. Watchdog timing bounds, candidate trial
+confirmation, upload delivery, repeated power cuts, physical rollback, and
+concurrent USB/AP behavior remain hardware NOT RUN. Retain SWD recovery and do
+not describe these images as a validated release.
+
+### OTA bootstrap hardware evidence — 2026-12-07
+
+Two fresh full external backups matched and were retained with the internal
+backup outside the repository at `../giga-usb-backups/ota-completion-2026-12-06/`.
+The qualified scoped loader provisioned 101 external sectors with independent
+readback, dashboard header last. Full external comparison preserved all bytes
+outside those sectors. M4, M7 and bootloader were programmed in that order;
+complete internal readback matched. No mass erase or option/security writes
+were issued. A fresh comparison of the 41 displayed option fields from RDP
+through nWRP15 matched; the earlier count of 46 included non-option fields.
+
+Startup initially panicked on CYW43 `bsscfg:sup_wpa` status -7. The local AP
+sequence now matches upstream #7705: disable the supplicant while down, before
+disabling APSTA. An independently reproduced oversized receive-frame bounds
+panic is also guarded, but was not the observed startup cause. Native vendor
+regressions pass in default and `log` modes.
+
+The corrected `defmt` bootstrap uses the original local test trust anchor and
+build ID `bootstrap-test-a`. Matching signed metadata and M7 were independently
+read back; M4, bootloader, dashboard and journal were preserved. USB-C reported
+setup AP `192.168.4.1`, no network error, zero USB errors and host/proxy disabled
+with increasing uptime beyond 45 seconds. Independent journal readback contains
+four CRC-valid committed records ending in generation 3, logical BOOT magic
+`D0` and an erased remainder: initial application confirmation completed.
+This is not candidate trial, upload or rollback evidence.
+
+Exact corrected bootstrap ELFs, HEX, metadata/readbacks, CDC output and journal
+validation are under `target/ota-completion-ap-fix/`; initial provisioning evidence
+is under `target/ota-completion-hardware/`. The matching corrected upload is
+`target/ota-completion-ap-fix/giga-usb-candidate-test-b.ota.bin`, with retained
+`candidate-m7.elf`; do not use the older candidate under
+`target/ota-completion-test-set/`. Both use the same local test-only key, never a
+production key. Dashboard upload is blocked from this Mac by lack of AP routing;
+a bounded HTTP status request timed out. Use a separate AP client and require
+`candidate-test-b` with `confirmed: true` before claiming OTA success.
+
+Software checks passed: 222 application native tests, 225 web unit tests,
+73 Chromium fixtures, formatting/lint/types/build, and separate per-core release
+Clippy in both logging modes. Six vendor library tests pass in each default/log
+mode; full vendor doctests fail on pre-existing README shell/log examples parsed
+as Rust. Browser fixtures are not hardware HTTP evidence.
 
 ### Local OTA test procedure
 
@@ -819,6 +862,34 @@ and Prettier. TypeScript 7 is stable but currently outside typescript-eslint's
 supported peer range (`>=4.8.4 <6.1.0`); retain TypeScript 5.9 until the lint
 integration supports upgrading. Do not force incompatible peers or use a preview
 compiler for release checks. No separate PostCSS pipeline or root JavaScript application modules.
+The dashboard uses Solid 2.0.5, `@solidjs/web` and the official
+`@solidjs/vite-plugin` 3.0.1, with TanStack Query 6.0.0-rc.6 and UI SDK
+`@ui-sdk/{core,solid}` 0.1.0-beta.24. Keep these migration-sensitive versions
+pinned and install without peer overrides. Solid UI requires Tailwind 4.3 or
+newer; keep its Vite plugin on the matching version.
+
+Follow https://www.solid-ui.com/docs/installation/ and its Solid 2 migration
+guide. `web/components.json` records the nova preset and component aliases;
+Vite resolves `~/*` from `tsconfig.json` through `resolve.tsconfigPaths`.
+`web/src/styles.css` imports Tailwind and generated `solid-ui.css`, which owns
+theme mappings and shared animations. Put product color overrides in
+`styles.css` as complete CSS colors, not legacy HSL channel values. Keep `.dark`
+on `<html>`. Geist is bundled offline and its OFL notice is included in the UI.
+
+From `web/`, use `npx solidui-cli@1.0.0 add COMPONENT --yes` to add components.
+Initialization is `npx solidui-cli@1.0.0 init --yes --css src/styles.css --alias '~'`;
+do not force reinitialization over custom styles. Replacing components with
+`--overwrite` requires reviewing and retaining application customizations such
+as loading indicators, disabled-but-focusable tooltips and table scrolling.
+Components use UI SDK's `render`, `onValueChange` and `onCheckedChange` APIs,
+not the previous Kobalte `as` and collection callbacks. Keep small local layout
+components where the migration guide permits them; do not reinstall Kobalte.
+The published Solid Table/Virtual adapters still depend on removed Solid 1 APIs;
+small local adapters in `web/src/lib/{table,virtualizer}.ts` use their pinned,
+framework-independent cores. Preserve dynamic measurement, anchoring, cleanup
+and controlled column state when replacing these adapters.
+Wi-Fi and firmware-update accordions belong below the USB trace, not above the
+primary host controls. Expanding settings must not initiate network requests.
 Keep a consistent dark theme, accessible focus states and clear error messages.
 Use Vitest for unit tests and Playwright for end-to-end tests under `web/src/e2e`.
 Browser tests serve the built gzip bundle on loopback with intercepted API
@@ -1337,10 +1408,13 @@ block the stream. Cancellation aborts reads, pending connections and backoff;
 obsolete session/filter callbacks cannot mutate state. Queries and mutations use
 `networkMode: 'always'` so browser Internet hints do not pause the local AP.
 
-Dashboard data regions use Solid Suspense with a finite, manual-session readiness
-resource, resolved after the first validated canonical events page (including an
+Dashboard data regions use Solid 2 `Loading` with a finite, manual-session readiness
+promise, resolved after the first validated canonical events page (including an
 empty page), or settled on cancellation/fatal disconnect. Do not read the
-never-ending SSE query's `data` to drive Suspense: it would never resolve.
+never-ending SSE query's `data` to drive loading: it would never resolve.
+Loading boundaries reset on manual-session changes, not transient reconnects.
+Query admission, continuity guards and connection/error controls use `latest`
+reads where pending data must not delay cancellation or transport progress.
 Host status, counters, topology/HID, diagnostic/storage and trace regions have
 loading fallbacks. Connection/cancel controls, command controls and error notices
 stay outside these boundaries. A loaded session retains its display during
@@ -1365,12 +1439,12 @@ automatically retried. Contracts and queue limits are specified above; use the p
   adjacency across omitted updates. Display is newest-first; JSON exports are
   oldest-first. Exports can contain sensitive input.
 - The USB trace follows solid-ui's data-table pattern using
-  `@tanstack/solid-table` over the normal table components. Enable only relevant
+  TanStack Table core through the local Solid 2 adapter over the normal table components. Enable only relevant
   column visibility controls: Time, Endpoint and Transfer may be hidden; Details
   remains required. Keep server-side filtering and chronological order; do not
   add client sorting/filtering, pagination or selection without a concrete need.
   Other descriptor/storage tables use the ordinary table components.
-- Trace rows use `@tanstack/solid-virtual` with dynamic height measurement and
+- Trace rows use TanStack Virtual core through the local Solid 2 adapter with dynamic height measurement and
   stable sequence/transfer keys. Preserve the visible record offset when streaming
   prepends new records; fall back to a retained neighbor if that record is evicted.
   Expansion state is bounded by retained history. Split large transfer groups

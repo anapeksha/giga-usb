@@ -30,6 +30,14 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Upgraded the dashboard to SolidJS 2 with the official Vite plugin and TanStack
+  Query 6 release candidate. Trace tables retain measured virtualization,
+  scroll anchoring and column controls through local adapters to TanStack cores.
+- Moved Wi-Fi and firmware-update settings below the USB trace, with shared
+  accordion, file-input and progress components.
+- Adopted solid-ui's Solid 2 installation and migration flow: UI SDK components,
+  CLI configuration, generated theme CSS and offline Geist font with its license.
+  Kobalte and obsolete field wrappers have been removed.
 - OTA health checks support station DHCP or the setup AP within one startup
   deadline; mutation Origin checks follow the board's currently assigned IP.
 - M7 uses size-optimized release code generation to retain flash headroom with
@@ -50,13 +58,27 @@ and releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   guarantees; unrepresented bytes are not implicitly erased. First provisioning
   is not power-fail-safe; retain SWD recovery and preserve option/security settings.
 
+### Fixed
+
+- Reset the Wi-Fi supplicant before disabling APSTA, matching upstream ordering
+  and avoiding the observed setup-AP startup panic.
+- Reject oversized Wi-Fi receive frames before copying into the network buffer.
+- Reject OTA candidates that reuse the running build ID, and allow installation
+  only after this browser has completed the matching upload. Upload deadlines
+  now scale with the number of bounded chunks while retaining cancellation.
+- Keep connection cancellation, reconnect cursors and error notices responsive
+  while Solid 2 data regions are loading.
+
 ### Validation and known limitations
 
+- Development bootstrap provisioning, exact readback and initial application
+  confirmation have been observed. Candidate upload/trial confirmation and
+  rollback still require a separate client that can reach the board.
 - Wi-Fi mode switching, saved-network boot, credential writes, fallback and
   concurrent USB/network operation remain hardware-unqualified. The proposed
   credential sectors require verified allocation before deployment.
-- Qualification currently consists of native fault models, compilation, browser
-  fixtures and offline artifact verification—not on-board OTA operation.
+- Software checks include native fault models, compilation, browser fixtures and
+  offline artifact verification; these do not establish on-board OTA delivery.
 - Initial migration, watchdog timing, physical rollback/power-cut recovery, upload
   delivery and sustained USB/AP behavior remain hardware-unverified. Retain SWD
   recovery and do not treat these experimental builds as a validated release.

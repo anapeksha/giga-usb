@@ -92,6 +92,24 @@ test('loaded history stays visible during retry and after manual disconnect', as
   await expect(page.getByRole('button', { name: 'Export trace', exact: true })).toBeEnabled();
 });
 
+test('a fresh manual session suspends loaded panels until its own first page', async ({
+  page,
+  api,
+  appURL,
+}) => {
+  api.emit(packet(1));
+  await page.goto(appURL);
+  await expect(page.getByText(label(1), { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  const release = api.holdEvents();
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page.getByText('Loading USB trace…', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cancel connection', exact: true })).toBeEnabled();
+  release();
+  await expect(page.getByText(label(1), { exact: true })).toBeVisible();
+  await expect(page.getByText('Loading USB trace…', { exact: true })).toHaveCount(0);
+});
+
 test('stream ingests a paused backlog once across three-record pages', async ({
   page,
   api,

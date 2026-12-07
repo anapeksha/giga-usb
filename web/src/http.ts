@@ -1,5 +1,5 @@
-import { createQuery, createMutation, useQueryClient } from '@tanstack/solid-query';
-import { batch, createResource, createSignal, onCleanup, onMount } from 'solid-js';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/solid-query';
+import { createMemo, createSignal, latest, onCleanup, onSettled } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { appendFileChunk } from './lib/storage';
 import { createState, hostEvent, type ProtocolRecord, type HostPayloads } from './lib/protocol';
@@ -36,19 +36,17 @@ export function createHttpController() {
   let refreshGuard = createLossRefreshGuard();
   const [sessionId, setSessionId] = createSignal(0);
   const [active, setActive] = createSignal(false);
-  let readiness: { current: AbortController; resolve: () => void } | undefined;
+  let readiness: { current: AbortController | null; resolve: () => void } | undefined;
+  const initialReadiness = new Promise<void>((resolve) => {
+    readiness = { current: null, resolve };
+  });
   const settleReadiness = (current: AbortController | null) => {
     if (readiness?.current !== current) return;
     readiness?.resolve();
     readiness = undefined;
   };
-  const [ready] = createResource(sessionId, () => {
-    const current = session;
-    if (!current) return;
-    return new Promise<void>((resolve) => {
-      readiness = { current, resolve };
-    });
-  });
+  const [readinessPromise, setReadinessPromise] = createSignal(initialReadiness);
+  const ready = createMemo(readinessPromise);
   const [snapshot, setSnapshot] = createSignal(structuredClone(state));
   const [controlState, setControlState] = createSignal({
     proxy: state.proxy,
@@ -67,7 +65,7 @@ export function createHttpController() {
   };
   const publish = () => setSnapshot({ ...state, history: [...state.history] });
 
-  const command = createMutation(() => ({
+  const command = useMutation(() => ({
     networkMode: 'always',
     retry: false,
     mutationFn: async ({
@@ -88,7 +86,8 @@ export function createHttpController() {
     },
   }));
   const refreshStatus = (current: AbortController) => {
-    if (!command.isPending) command.mutate({ command: 'status', current, silent: true });
+    if (!command.isPending)
+      void command.mutate({ command: 'status', current, silent: true }).catch(() => undefined);
   };
 
   const [traceFilters, setTraceFilters] = createSignal(
@@ -105,7 +104,7 @@ export function createHttpController() {
   const [streamError, setStreamError] = createSignal('');
   const resetTrace = () => {
     void client.cancelQueries({ queryKey: ['events', sessionId()] });
-    setConnected(false);
+    // A filter replacement preserves the session; only an interruption disconnects it.
     cursors.trace = 0;
     setTraceDropped(0);
     traceHistory = [];
@@ -113,21 +112,25 @@ export function createHttpController() {
     setTraceReady(false);
     setTraceEpoch((value) => value + 1);
   };
-  createQuery(() => ({
-    queryKey: ['events', sessionId(), traceEpoch()],
-    enabled: active(),
+  useQuery(() => ({
+    queryKey: ['events', latest(sessionId), latest(traceEpoch)],
+    enabled: latest(active),
     networkMode: 'always',
     retry: false,
     gcTime: 0,
     refetchOnReconnect: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal, queryKey }) => {
+      // Query can start fetching from its reactive compute phase. Streaming
+      // callbacks publish imperative state, so enter the async boundary first.
+      await Promise.resolve();
+      signal.throwIfAborted();
       const current = session;
-      const filters = traceFilters();
+      const filters = latest(traceFilters);
       if (!current) throw new Error('Disconnected');
       const ensureCurrent = () => {
         signal.throwIfAborted();
-        if (session !== current || current.signal.aborted || queryKey[2] !== traceEpoch())
+        if (session !== current || current.signal.aborted || queryKey[2] !== latest(traceEpoch))
           throw new DOMException('Cancelled', 'AbortError');
       };
       setStreamError('');
@@ -226,6 +229,13 @@ export function createHttpController() {
     if (session) return;
     const current = new AbortController();
     session = current;
+    if (readiness?.current === null) readiness.current = current;
+    else
+      setReadinessPromise(
+        new Promise<void>((resolve) => {
+          readiness = { current, resolve };
+        }),
+      );
     // A continuity token, not authentication; getRandomValues also works over HTTP.
     streamClient = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
       byte.toString(16).padStart(2, '0'),
@@ -245,7 +255,7 @@ export function createHttpController() {
     // Status acceptance is independent of the event stream, including on initial failure.
     refreshStatus(current);
   }
-  const download = createMutation(() => ({
+  const download = useMutation(() => ({
     networkMode: 'always',
     retry: false,
     mutationFn: async ({
@@ -329,9 +339,10 @@ export function createHttpController() {
       if (session === current && !current.signal.aborted) notify(message(error), true);
     },
   }));
-  onMount(connect);
+  onSettled(connect);
   onCleanup(disconnect);
   return {
+    readinessKey: () => latest(sessionId),
     snapshot: () => {
       ready();
       return snapshot();
@@ -348,12 +359,11 @@ export function createHttpController() {
 
       clearTimeout(traceSearchTimer);
       setTraceDebouncing(true);
-      const apply = () =>
-        batch(() => {
-          setTraceFilters(normalized);
-          resetTrace();
-          setTraceDebouncing(false);
-        });
+      const apply = () => {
+        setTraceFilters(normalized);
+        resetTrace();
+        setTraceDebouncing(false);
+      };
       traceSearchTimer = setTimeout(apply, 200);
     },
     traceLoading: () =>
@@ -374,19 +384,22 @@ export function createHttpController() {
     downloadingFile: () => (download.isPending ? download.variables?.file.index : undefined),
     download: (file: HostPayloads['file']) => {
       if (session && !download.isPending && !command.isPending)
-        download.mutate({ file, current: session, usbSession: state.session });
+        void download
+          .mutate({ file, current: session, usbSession: state.session })
+          .catch(() => undefined);
     },
-    connected,
+    // Connection controls must stay live while a data Loading boundary is pending.
+    connected: () => latest(connected),
     sessionAbortSignal: () => session?.signal,
-    busy: () => active() && !connected(),
-    isLoading: () => active() && !connected(),
+    busy: () => latest(active) && !latest(connected),
+    isLoading: () => latest(active) && !latest(connected),
     isPending: () => command.isPending && command.variables?.current === session,
     pendingCommand: () =>
       command.isPending && command.variables?.current === session
         ? command.variables.command
         : undefined,
     paused,
-    notice,
+    notice: () => latest(notice),
     toggleConnection: () => {
       if (session) {
         disconnect();
@@ -400,12 +413,13 @@ export function createHttpController() {
           state.storageError = null;
           publish();
         }
-        command.mutate({ command: value, current: session });
+        void command.mutate({ command: value, current: session }).catch(() => undefined);
       }
     },
     togglePaused: () => {
-      setPaused((value) => !value);
-      if (!paused()) {
+      const next = !paused();
+      setPaused(next);
+      if (!next) {
         publish();
         setFilteredRecords([...traceHistory]);
       }

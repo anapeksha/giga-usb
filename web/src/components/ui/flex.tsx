@@ -1,5 +1,6 @@
-import type { Component, ComponentProps } from 'solid-js';
-import { mergeProps, splitProps } from 'solid-js';
+import type { Component } from 'solid-js';
+import type { ComponentProps } from '@solidjs/web';
+import { merge, omit } from 'solid-js';
 
 import { cn } from '~/lib/utils';
 
@@ -14,7 +15,7 @@ type FlexProps = ComponentProps<'div'> & {
 };
 
 const Flex: Component<FlexProps> = (rawProps) => {
-  const props = mergeProps(
+  const props = merge(
     {
       flexDirection: 'row',
       justifyContent: 'between',
@@ -22,21 +23,16 @@ const Flex: Component<FlexProps> = (rawProps) => {
     } satisfies FlexProps,
     rawProps,
   );
-  const [local, others] = splitProps(props, [
-    'flexDirection',
-    'justifyContent',
-    'alignItems',
-    'class',
-  ]);
+  const others = omit(props, 'flexDirection', 'justifyContent', 'alignItems', 'class');
 
   return (
     <div
       class={cn(
         'flex w-full',
-        flexDirectionClassNames[local.flexDirection],
-        justifyContentClassNames[local.justifyContent],
-        alignItemsClassNames[local.alignItems],
-        local.class,
+        flexDirectionClassNames[props.flexDirection ?? 'row'],
+        justifyContentClassNames[props.justifyContent ?? 'between'],
+        alignItemsClassNames[props.alignItems ?? 'center'],
+        props.class,
       )}
       {...others}
     />

@@ -55,6 +55,34 @@ test('filter reconnect preserves canonical cursor and resets only trace history'
   expect(legacyPolls).toEqual([]);
 });
 
+test('filter replacement keeps controls usable while the new stream connects', async ({
+  page,
+  appURL,
+}) => {
+  await page.goto(appURL);
+  await expect(page.getByRole('button', { name: 'Disconnect', exact: true })).toBeVisible();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let requested = false;
+  await page.route('**/api/events?**', async (route) => {
+    requested = true;
+    await held;
+    await route.continue();
+  });
+  const search = page.getByRole('searchbox', { name: 'Search USB trace' });
+  try {
+    await search.fill('received');
+    await expect.poll(() => requested).toBe(true);
+    await expect(search).toBeEnabled();
+    await expect(page.getByRole('combobox', { name: 'Transfer', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Disconnect', exact: true })).toBeVisible();
+  } finally {
+    release();
+  }
+});
+
 test('filtered display trusts streamed server authority and pause keeps canonical ingestion', async ({
   page,
   api,

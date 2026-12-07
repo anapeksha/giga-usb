@@ -31,7 +31,11 @@ function otaFile() {
   return new Blob([bytes]);
 }
 
-async function uploaded(commit: () => Promise<Response>, reads: () => UpdateStatus | Error) {
+async function uploaded(
+  commit: () => Promise<Response>,
+  reads: () => UpdateStatus | Error,
+  chunkDelay = 0,
+) {
   const file = otaFile();
   let state: UpdateStatus = { ...status, phase: 'idle', confirmed: true };
   let committed = false;
@@ -45,6 +49,7 @@ async function uploaded(commit: () => Promise<Response>, reads: () => UpdateStat
     if (path === 'authorize') state = { ...state, phase: 'authorized', token: 7 };
     if (path === 'begin') state = { ...state, phase: 'receiving', offset: 256, total: file.size };
     if (path === 'chunk') {
+      if (chunkDelay) await new Promise((resolve) => setTimeout(resolve, chunkDelay));
       const offset = Number((init.headers as Record<string, string>)['X-GigaUSB-Offset']);
       const end = offset + (init.body as Blob).size;
       state = { ...state, offset: end, phase: end === file.size ? 'ready' : 'receiving' };
@@ -57,10 +62,10 @@ async function uploaded(commit: () => Promise<Response>, reads: () => UpdateStat
   });
   const client = createUpdateClient(vi.fn(), request);
   await client.upload(file, new AbortController().signal);
-  return { client, request };
+  return { client, request, ready: state };
 }
 
-const status = {
+const status: UpdateStatus = {
   build_id: 'test-1',
   phase: 'checking',
   token: null,
@@ -74,6 +79,71 @@ const status = {
   message: '',
 };
 describe('OTA client', () => {
+  it('binds installation to this client completed upload and exact Ready progress', async () => {
+    const { client, ready } = await uploaded(
+      async () => new Response(null, { status: 202 }),
+      () => ({ ...status }),
+    );
+    expect(client.canInstall(ready)).toBe(true);
+    expect(createUpdateClient(vi.fn()).canInstall(ready)).toBe(false);
+    for (const patch of [
+      { token: 8 },
+      { token: null },
+      { total: ready.total + 1 },
+      { offset: ready.offset - 1 },
+      { phase: 'receiving' as const },
+      { busy: true },
+      { cancel_requested: true },
+    ])
+      expect(client.canInstall({ ...ready, ...patch })).toBe(false);
+    await expect(client.upload(new Blob(), new AbortController().signal)).rejects.toThrow();
+    expect(client.canInstall(ready)).toBe(false);
+  });
+  it('allows size-aware uploads beyond the former ten-minute total without POST retries', async () => {
+    vi.useFakeTimers();
+    try {
+      const result = uploaded(
+        async () => new Response(null, { status: 202 }),
+        () => ({ ...status }),
+        1500,
+      );
+      await vi.runAllTimersAsync();
+      const { client, request, ready } = await result;
+      expect(client.canInstall(ready)).toBe(true);
+      expect(request.mock.calls.filter(([url]) => String(url).endsWith('/chunk'))).toHaveLength(
+        Math.ceil((otaFile().size - 256) / 4096),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('bounds a stalled upload request without retrying its POST', async () => {
+    vi.useFakeTimers();
+    try {
+      const request = vi.fn<typeof fetch>(() => new Promise(() => {}));
+      const client = createUpdateClient(vi.fn(), request);
+      const result = expect(client.upload(otaFile(), new AbortController().signal)).rejects.toThrow(
+        'timed out',
+      );
+      await vi.runAllTimersAsync();
+      await result;
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(String(request.mock.calls[0]![0])).toBe('/api/update/authorize');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('cancels an upload without retrying a POST or enabling install', async () => {
+    const controller = new AbortController();
+    const request = vi.fn<typeof fetch>(async () => {
+      controller.abort(new Error('Upload cancelled'));
+      throw new TypeError('Disconnected');
+    });
+    const client = createUpdateClient(vi.fn(), request);
+    await expect(client.upload(otaFile(), controller.signal)).rejects.toThrow('Upload cancelled');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(client.canInstall({ ...status, phase: 'ready' })).toBe(false);
+  });
   it('fresh cancellation binds only the explicit action token and accepts firmware null-token completion', async () => {
     let gets = 0;
     const request = vi.fn<typeof fetch>(async (_, init) => {

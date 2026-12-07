@@ -874,6 +874,10 @@ where
                     return;
                 };
                 trace!("rx pkt len {}", packet.len());
+                if packet.len() > MTU {
+                    warn!("dropping oversized data frame, len {}", packet.len());
+                    return;
+                }
 
                 match self.ch.try_rx_buf() {
                     Some(buf) => {
@@ -1002,5 +1006,107 @@ where
         }
 
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::task::{Context, Waker};
+
+    use ch::driver::{Driver, RxToken};
+
+    use super::*;
+
+    struct NoBus;
+
+    macro_rules! no_bus_methods {
+        ($($name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)?;)*) => {
+            $(async fn $name(&mut self, $(_: $ty),*) $(-> $ret)? {
+                std::panic!("unexpected bus access");
+            })*
+        };
+    }
+
+    impl SealedBus for NoBus {
+        const TYPE: BusType = BusType::Sdio;
+
+        no_bus_methods! {
+            init(enabled: bool);
+            wlan_read(buf: &mut Aligned<A4, [u8]>);
+            wlan_write(buf: &Aligned<A4, [u8]>);
+            bp_read(addr: u32, data: &mut [u8]);
+            bp_write(addr: u32, data: &[u8]);
+            bp_read8(addr: u32) -> u8;
+            bp_write8(addr: u32, val: u8);
+            bp_read16(addr: u32) -> u16;
+            bp_write16(addr: u32, val: u16);
+            bp_read32(addr: u32) -> u32;
+            bp_write32(addr: u32, val: u32);
+            read8(func: u32, addr: u32) -> u8;
+            write8(func: u32, addr: u32, val: u8);
+            read16(func: u32, addr: u32) -> u16;
+            write16(func: u32, addr: u32, val: u16);
+            read32(func: u32, addr: u32) -> u32;
+            write32(func: u32, addr: u32, val: u32);
+            wait_for_event();
+        }
+    }
+
+    fn data_frame(len: usize, offset: u8) -> std::vec::Vec<u8> {
+        let total = SdpcmHeader::SIZE + BdcHeader::SIZE + 4 * offset as usize + len;
+        let mut frame = std::vec![0; total];
+        frame[..2].copy_from_slice(&(total as u16).to_le_bytes());
+        frame[2..4].copy_from_slice(&(!(total as u16)).to_le_bytes());
+        frame[5] = CHANNEL_TYPE_DATA;
+        frame[7] = SdpcmHeader::SIZE as u8;
+        frame[SdpcmHeader::SIZE] = BDC_VERSION << BDC_VERSION_SHIFT;
+        frame[SdpcmHeader::SIZE + 3] = offset;
+        for (index, byte) in frame[total - len..].iter_mut().enumerate() {
+            *byte = index.wrapping_mul(37) as u8;
+        }
+        frame
+    }
+
+    #[test]
+    fn rx_rejects_oversized_data_and_preserves_channel() {
+        let mut state = crate::State::new();
+        let (channel, mut device) = ch::new(
+            &mut state.net.ch,
+            ch::driver::HardwareAddress::Ethernet([0; 6]),
+        );
+        let mut runner = Runner::new(
+            channel,
+            NoBus,
+            &state.ioctl_state,
+            &state.net.events,
+            &state.net.secure_network,
+            #[cfg(feature = "bluetooth")]
+            None,
+        );
+        let mut cx = Context::from_waker(Waker::noop());
+
+        for offset in [0, 2] {
+            for len in [MTU + 1, MTU + 2, 2000] {
+                runner.rx(&mut data_frame(len, offset));
+                std::assert!(device.receive(&mut cx).is_none());
+            }
+        }
+
+        // Rejected frames must not consume any of the four receive slots.
+        for len in [1, MTU - 1, MTU, 64] {
+            runner.rx(&mut data_frame(len, 2));
+        }
+        // Rejection must also be safe while the channel is full.
+        runner.rx(&mut data_frame(MTU + 1, 0));
+        for len in [1, MTU - 1, MTU, 64] {
+            let (rx, _) = device.receive(&mut cx).expect("valid frame missing");
+            rx.consume(|packet| {
+                std::assert_eq!(packet.len(), len);
+                for (index, byte) in packet.iter().enumerate() {
+                    std::assert_eq!(*byte, index.wrapping_mul(37) as u8);
+                }
+            });
+        }
+        std::assert!(device.receive(&mut cx).is_none());
     }
 }

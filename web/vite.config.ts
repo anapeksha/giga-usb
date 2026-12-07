@@ -1,9 +1,9 @@
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
-import solid from 'vite-plugin-solid';
+import solid from '@solidjs/vite-plugin';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 import viteCompression from 'vite-plugin-compression';
-import { fileURLToPath, URL } from 'node:url';
+
 import path from 'node:path';
 
 const rootDir = import.meta.dirname;
@@ -38,5 +38,5 @@ export default defineConfig({
       },
     },
   },
-  resolve: { alias: { '~': fileURLToPath(new URL('./src', import.meta.url)) } },
+  resolve: { tsconfigPaths: true },
 });

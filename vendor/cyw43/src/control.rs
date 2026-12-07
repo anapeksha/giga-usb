@@ -468,14 +468,16 @@ impl<'a> Control<'a> {
         // Temporarily set wifi down
         self.down().await;
 
+        // Reset the station supplicant before switching out of APSTA mode.
+        self.set_iovar_u32x2("bsscfg:sup_wpa", 0, 0).await;
+
         // Turn off APSTA mode
         self.set_iovar_u32("apsta", 0).await;
 
         // Set wifi up again
         self.up().await;
 
-        // Clear station security before enabling AP mode: leave() only disassociates.
-        self.set_iovar_u32x2("bsscfg:sup_wpa", 0, 0).await;
+        // Clear remaining station security before enabling AP mode.
         self.set_iovar_u32("mfp", MFP_NONE).await;
         self.ioctl_set_u32(Ioctl::SetWpaAuth, 0, WPA_AUTH_DISABLED).await;
 
@@ -977,9 +979,9 @@ mod tests {
         };
         let mut expected = std::vec![
             (Ioctl::Down as u32, Vec::new()),
+            iovar("bsscfg:sup_wpa", &[0, 0]),
             iovar("apsta", &[0]),
             (Ioctl::Up as u32, Vec::new()),
-            iovar("bsscfg:sup_wpa", &[0, 0]),
             iovar("mfp", &[MFP_NONE]),
             scalar(Ioctl::SetWpaAuth, WPA_AUTH_DISABLED),
             scalar(Ioctl::SetAuth, AUTH_OPEN),

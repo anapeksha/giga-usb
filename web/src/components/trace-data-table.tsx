@@ -1,11 +1,6 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
-import { createVirtualizer } from '@tanstack/solid-virtual';
-import {
-  createSolidTable,
-  flexRender,
-  getCoreRowModel,
-  type VisibilityState,
-} from '@tanstack/solid-table';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { createVirtualizer } from '../lib/virtualizer';
+import { createSolidTable, flexRender, getCoreRowModel, type VisibilityState } from '../lib/table';
 import { traceColumns } from './trace-columns';
 import {
   DropdownMenu,
@@ -23,10 +18,12 @@ import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '.
 export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: string }) {
   const records = () => props.records;
   const [expanded, setExpanded] = createSignal(new Set<string>());
-  createEffect(() => {
-    const retained = new Set(records().map(traceRecordKey));
-    setExpanded((previous) => new Set([...previous].filter((key) => retained.has(key))));
-  });
+  createEffect(
+    () => new Set(records().map(traceRecordKey)),
+    (retained) => {
+      setExpanded((previous) => new Set([...previous].filter((key) => retained.has(key))));
+    },
+  );
   const newest = createMemo(() => groupTrace(records()).reverse());
   const rows = createMemo(() => viewportGroups(newest()));
   const [columnVisibility, setColumnVisibility] = createSignal<VisibilityState>({});
@@ -49,8 +46,14 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
   });
   const filterKey = () => props.resetKey;
   // Server results and unfiltered browser history use independent sequence spaces.
-  createEffect(on(filterKey, () => setExpanded(new Set<string>()), { defer: true }));
-  let viewport!: HTMLDivElement;
+  createEffect(
+    filterKey,
+    () => {
+      setExpanded(new Set<string>());
+    },
+    { defer: true },
+  );
+  const [viewport, setViewport] = createSignal<HTMLDivElement | null>(null);
   let committedRows: ReturnType<typeof rows> = [];
   let anchor: { key: string; offset: number; record?: string; recordOffset?: number } | undefined;
   let revision = 0;
@@ -60,12 +63,13 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
     disposed = true;
   });
   const rememberAnchor = () => {
-    if (restoring || committedRows !== rows() || !viewport) return;
-    const offset = viewport.scrollTop;
+    const scrollElement = viewport();
+    if (restoring || committedRows !== rows() || !scrollElement) return;
+    const offset = scrollElement.scrollTop;
     const item = virtualizer.getVirtualItems().find((item) => item.end > offset);
     anchor = item ? { key: String(item.key), offset: offset - item.start } : undefined;
-    const top = viewport.getBoundingClientRect().top;
-    const record = [...viewport.querySelectorAll<HTMLElement>('[data-trace-record]')].find(
+    const top = scrollElement.getBoundingClientRect().top;
+    const record = [...scrollElement.querySelectorAll<HTMLElement>('[data-trace-record]')].find(
       (element) => element.getBoundingClientRect().bottom > top,
     );
     const row = record?.closest<HTMLElement>('[data-row-key]');
@@ -86,30 +90,39 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
     get count() {
       return rows().length;
     },
-    getScrollElement: () => viewport,
+    getScrollElement: viewport,
     get getItemKey() {
       // A new key function invalidates cached measurements even when the row count is unchanged.
       const staticRows = rows();
       return (index: number) => staticRows[index].key;
     },
-    estimateSize: (index) => rows()[index].records.length * 44,
+    get estimateSize() {
+      const staticSizes = rows().map((row) => row.records.length * 44);
+      return (index: number) => staticSizes[index];
+    },
     overscan: 3,
     paddingStart: 40,
     onChange: rememberAnchor,
   });
+  let last: readonly [ReturnType<typeof rows>, string, VisibilityState] | undefined;
   createEffect(
-    on([rows, filterKey, columnVisibility], ([next, filter, visibility], previous) => {
+    () => [rows(), filterKey(), columnVisibility(), viewport()] as const,
+    ([next, filter, visibility, scrollElement]) => {
+      if (!scrollElement) return;
+      const previous = last;
       const update = ++revision;
       const reset = previous !== undefined && previous[1] !== filter;
       const oldKeys = committedRows.map((row) => row.key);
       const saved = anchor;
-      const follow = !viewport || viewport.scrollTop <= 1;
+      const follow = scrollElement.scrollTop <= 1;
       restoring = true;
       queueMicrotask(() => {
         if (disposed || update !== revision) return;
         if (previous && previous[2] !== visibility) {
           virtualizer.measure();
-          for (const element of viewport.querySelectorAll<HTMLTableRowElement>('[data-row-key]'))
+          for (const element of scrollElement.querySelectorAll<HTMLTableRowElement>(
+            '[data-row-key]',
+          ))
             virtualizer.measureElement(element);
         }
         if (reset || follow || !next.length) {
@@ -135,22 +148,23 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
         requestAnimationFrame(() => {
           if (disposed || update !== revision) return;
           if (!reset && !follow && saved?.record) {
-            const record = [...viewport.querySelectorAll<HTMLElement>('[data-trace-record]')].find(
-              (element) => element.dataset.traceRecord === saved.record,
-            );
+            const record = [
+              ...scrollElement.querySelectorAll<HTMLElement>('[data-trace-record]'),
+            ].find((element) => element.dataset.traceRecord === saved.record);
             if (record) {
               const delta =
                 record.getBoundingClientRect().top -
-                viewport.getBoundingClientRect().top -
+                scrollElement.getBoundingClientRect().top -
                 (saved.recordOffset ?? 0);
-              virtualizer.scrollToOffset(viewport.scrollTop + delta);
+              virtualizer.scrollToOffset(scrollElement.scrollTop + delta);
             }
           }
           restoring = false;
           rememberAnchor();
         });
       });
-    }),
+      last = [next, filter, visibility];
+    },
   );
   const virtualRows = createMemo(() =>
     virtualizer.getVirtualItems().map((item) => ({
@@ -163,16 +177,18 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
   return (
     <>
       <div class="mb-3 flex justify-end">
-        <DropdownMenu placement="bottom-end" modal={false}>
-          <DropdownMenuTrigger as={Button<'button'>} variant="outline" size="sm">
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger
+            render={(partProps) => <Button {...partProps} variant="outline" size="sm" />}
+          >
             Columns
           </DropdownMenuTrigger>
-          <DropdownMenuContent aria-label="Trace columns">
+          <DropdownMenuContent aria-label="Trace columns" side="bottom" align="end">
             <For each={table.getAllLeafColumns().filter((column) => column.getCanHide())}>
               {(column) => (
                 <DropdownMenuCheckboxItem
                   checked={column.getIsVisible()}
-                  onChange={(visible) => {
+                  onCheckedChange={(visible) => {
                     rememberAnchor();
                     column.toggleVisibility(visible);
                   }}
@@ -186,12 +202,12 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
         </DropdownMenu>
       </div>
       <div
-        ref={viewport}
+        ref={setViewport}
         class="trace-scroll"
         style={{ height: 'min(520px, 65vh)', 'overflow-anchor': 'none' }}
         onScroll={rememberAnchor}
         role="region"
-        tabIndex={0}
+        tabindex={0}
         aria-label="USB trace records"
       >
         <Table
@@ -216,7 +232,7 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
                 <TableRow aria-rowindex={1}>
                   <For each={headerGroup.headers}>
                     {(header) => (
-                      <TableHead scope="col" colSpan={header.colSpan}>
+                      <TableHead scope="col" colspan={header.colSpan}>
                         {flexRender(header.column.columnDef.header, header.getContext())}
                       </TableHead>
                     )}
@@ -228,7 +244,7 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
           <TableBody>
             <TableRow aria-hidden="true" class="border-0 hover:bg-transparent">
               <TableCell
-                colSpan={table.getVisibleLeafColumns().length}
+                colspan={table.getVisibleLeafColumns().length}
                 class="border-0 p-0"
                 style={{ height: `${Math.max(0, firstStart() - 40)}px` }}
               />
@@ -237,7 +253,7 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
               each={virtualRows().map((item) => item.key)}
               fallback={
                 <TableRow aria-rowindex={2}>
-                  <TableCell colSpan={table.getVisibleLeafColumns().length} class="empty p-5">
+                  <TableCell colspan={table.getVisibleLeafColumns().length} class="empty p-5">
                     No matching events. Connect and start USB, or adjust the filters.
                   </TableCell>
                 </TableRow>
@@ -259,7 +275,7 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
                         data-index={index()}
                         data-row-key={key}
                         aria-rowindex={index() + 2}
-                        classList={{ 'text-destructive': row().original.error }}
+                        class={row().original.error ? 'text-destructive' : undefined}
                       >
                         <For each={row().getVisibleCells()}>
                           {(cell) => (
@@ -282,7 +298,7 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
             </For>
             <TableRow aria-hidden="true" class="border-0 hover:bg-transparent">
               <TableCell
-                colSpan={table.getVisibleLeafColumns().length}
+                colspan={table.getVisibleLeafColumns().length}
                 class="border-0 p-0"
                 style={{ height: `${Math.max(0, virtualizer.getTotalSize() - lastEnd())}px` }}
               />
