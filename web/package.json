@@ -18,20 +18,22 @@
     "check:all": "npm run check && playwright test"
   },
   "dependencies": {
-    "@kobalte/core": "^0.13.11",
-    "@tanstack/solid-query": "^5.108.1",
-    "@tanstack/solid-table": "^8.21.3",
-    "@tanstack/solid-virtual": "^3.13.53",
+    "@kobalte/core": "2.1.0",
+    "@solidjs/web": "2.0.5",
+    "@tanstack/solid-query": "6.0.0-rc.6",
+    "@tanstack/table-core": "8.21.3",
+    "@tanstack/virtual-core": "3.19.17",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "solid-js": "^1.9.9",
-    "solid-sonner": "^0.3.3",
+    "solid-js": "2.0.5",
+    "solid-sonner": "1.0.0",
     "tailwind-merge": "^3.0.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.65.2",
+    "@solidjs/vite-plugin": "3.0.1",
     "@tailwindcss/vite": "^4.0.0",
     "@types/node": "^24.0.0",
     "esbuild": "0.28.2",
@@ -46,7 +48,6 @@
     "vite": "^8.3.8",
     "vite-plugin-compression": "^0.5.1",
     "vite-plugin-singlefile": "^2.3.4",
-    "vite-plugin-solid": "^2.11.8",
     "vitest": "5.1.1"
   }
 }

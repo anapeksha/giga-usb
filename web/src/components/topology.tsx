@@ -23,7 +23,7 @@ function DescriptorTable(props: {
           each={props.rows}
           fallback={
             <TableRow>
-              <TableCell colSpan={props.headers.length} class="empty">
+              <TableCell colspan={props.headers.length} class="empty">
                 No details reported yet
               </TableCell>
             </TableRow>
@@ -53,7 +53,7 @@ export function Topology(props: { state: ProtocolState }) {
             <div
               role="region"
               aria-label="USB device details"
-              tabIndex={0}
+              tabindex={0}
               onKeyDown={(event) => {
                 // Kobalte's root list navigation otherwise cancels native region scrolling.
                 if (

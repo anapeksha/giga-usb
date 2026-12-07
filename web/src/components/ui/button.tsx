@@ -1,5 +1,5 @@
-import type { JSX, ValidComponent } from 'solid-js';
-import { splitProps } from 'solid-js';
+import type { JSX, ValidComponent } from '@solidjs/web';
+import { omit } from 'solid-js';
 
 import * as ButtonPrimitive from '@kobalte/core/button';
 import type { PolymorphicProps } from '@kobalte/core/polymorphic';
@@ -44,18 +44,13 @@ type ButtonProps<T extends ValidComponent = 'button'> = ButtonPrimitive.ButtonRo
 const Button = <T extends ValidComponent = 'button'>(
   props: PolymorphicProps<T, ButtonProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as ButtonProps, [
-    'variant',
-    'size',
-    'class',
-    'loading',
-    'children',
-  ]);
+  const local = props as ButtonProps;
+  const others = omit(local, 'variant', 'size', 'class', 'loading', 'children');
   return (
     <ButtonPrimitive.Root
       class={cn(buttonVariants({ variant: local.variant, size: local.size }), local.class)}
       {...others}
-      aria-busy={local.loading || undefined}
+      aria-busy={local.loading ? 'true' : undefined}
     >
       {local.loading && (
         <span

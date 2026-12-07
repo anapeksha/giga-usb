@@ -82,14 +82,15 @@ export function Trace(props: {
   const [errors, setErrors] = createSignal(false);
   const [search, setSearch] = createSignal('');
   const filtersDisabled = () => props.paused || !props.connected;
-  createEffect(() =>
-    props.setTraceFilters?.({
+  createEffect(
+    () => ({
       endpoint: endpoint(),
       direction: direction(),
       kind: kind(),
       errors: errors(),
       q: search(),
     }),
+    (filters) => props.setTraceFilters?.(filters),
   );
   const endpointInvalid = createMemo(
     () =>
@@ -101,7 +102,6 @@ export function Trace(props: {
   );
   const records = createMemo(
     () => (props.filtersActive ? (props.filteredRecords ?? []) : props.records),
-    undefined,
     {
       equals: (a, b) => a.length === b.length && a.every((r, i) => r === b[i]),
     },

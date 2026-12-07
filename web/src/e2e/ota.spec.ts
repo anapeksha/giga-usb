@@ -121,6 +121,9 @@ for (const failure of ['none', 'lost commit', 'status hiccup'] as const) {
     await expect(page.getByText('Board verified the update. Ready to install.')).toBeVisible({
       timeout: 45000,
     });
+    const progress = page.getByRole('progressbar', { name: 'Update progress' });
+    await expect(progress).toHaveAttribute('aria-valuenow', String(bytes.length));
+    await expect(progress).toHaveAttribute('aria-valuemax', String(bytes.length));
     expect(posts).not.toContain('commit');
     expect(offsets).toEqual(
       Array.from({ length: Math.ceil((bytes.length - 256) / 4096) }, (_, i) => 256 + i * 4096),
@@ -141,16 +144,18 @@ test('OTA is collapsed and explicit; old firmware gives bootstrap guidance', asy
     await route.fulfill({ status: 404, body: '' });
   });
   await page.goto(appURL);
-  const card = page
-    .locator('details')
-    .filter({ has: page.locator('summary', { hasText: 'Firmware update' }) });
-  await expect(card).not.toHaveAttribute('open');
+  const settings = page.getByRole('region', { name: 'Board settings' });
+  const trigger = settings.getByRole('button', { name: 'Firmware update', exact: true });
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByLabel('OTA file')).toBeHidden();
   expect(requests).toEqual([]);
-  await card.locator('summary').click();
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
   expect(requests).toEqual([]);
   await expect(page.getByRole('button', { name: 'Check status', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Check status', exact: true }).click();
-  await expect(card.getByRole('status')).toContainText('bootstrap firmware');
+  await expect(settings.getByRole('status')).toContainText('bootstrap firmware');
   expect(requests).toEqual(['GET']);
 });
 
@@ -162,7 +167,7 @@ for (const lostAuthorize of [false, true]) {
     const requests: string[] = [];
     let state = {
       build_id: 'old',
-      phase: 'receiving',
+      phase: lostAuthorize ? 'receiving' : 'ready',
       token: 7 as number | null,
       expires_ms: 10000,
       offset: 256,
@@ -217,6 +222,13 @@ for (const lostAuthorize of [false, true]) {
     await page.getByRole('button', { name: 'Check status', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Cancel update', exact: true })).toBeEnabled();
     expect(requests.filter((request) => request === 'POST cancel')).toHaveLength(0);
+    await expect(page.getByRole('button', { name: 'Install and restart' })).toBeDisabled();
+    if (!lostAuthorize)
+      await expect(
+        page.getByText(
+          'Update staged by another session. Cancel and upload again to install here.',
+        ),
+      ).toBeVisible();
     // A displayed token must not be reused: cancel fetches the current one.
     if (!lostAuthorize) state = { ...state, token: 11 };
     await page.getByRole('button', { name: 'Cancel update', exact: true }).click();

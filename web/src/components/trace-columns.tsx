@@ -1,5 +1,5 @@
 import { For, Show, type Accessor, type Setter } from 'solid-js';
-import type { ColumnDef } from '@tanstack/solid-table';
+import type { ColumnDef } from '../lib/table';
 import { traceRecordKey, viewportGroups } from '../lib/trace-viewport';
 import { hex, hostEvent, summary, type ProtocolRecord } from '../lib/protocol';
 import { decodeSetup } from '../lib/trace';

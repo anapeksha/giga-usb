@@ -1,6 +1,7 @@
 // Source-copied from solid-ui (apps/docs/src/registry/ui/dropdown-menu.tsx), limited to trace column controls.
-import type { Component, JSX, ValidComponent } from 'solid-js';
-import { splitProps } from 'solid-js';
+import type { Component } from 'solid-js';
+import type { JSX, ValidComponent } from '@solidjs/web';
+import { omit } from 'solid-js';
 import * as DropdownMenuPrimitive from '@kobalte/core/dropdown-menu';
 import type { PolymorphicProps } from '@kobalte/core/polymorphic';
 import { cn } from '~/lib/utils';
@@ -16,7 +17,8 @@ type ContentProps<T extends ValidComponent = 'div'> =
 const DropdownMenuContent = <T extends ValidComponent = 'div'>(
   props: PolymorphicProps<T, ContentProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as ContentProps, ['class']);
+  const local = props as ContentProps;
+  const others = omit(local, 'class');
   return (
     <DropdownMenuPrimitive.Portal mount={document.querySelector('main') ?? undefined}>
       <DropdownMenuPrimitive.Content
@@ -39,7 +41,8 @@ type CheckboxItemProps<T extends ValidComponent = 'div'> =
 const DropdownMenuCheckboxItem = <T extends ValidComponent = 'div'>(
   props: PolymorphicProps<T, CheckboxItemProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as CheckboxItemProps, ['class', 'children']);
+  const local = props as CheckboxItemProps;
+  const others = omit(local, 'class', 'children');
   return (
     <DropdownMenuPrimitive.CheckboxItem
       class={cn(

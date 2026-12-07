@@ -27,6 +27,42 @@ test('gzip bundle renders dark, keyboard-operable and accessible', async ({
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
+test('board settings follow USB trace and both accordions are keyboard operable', async ({
+  page,
+  appURL,
+}) => {
+  await page.goto(appURL);
+  const settings = page.getByRole('region', { name: 'Board settings' });
+  expect(
+    await page
+      .getByText('USB trace', { exact: true })
+      .evaluate(
+        (element) =>
+          !!(
+            element.compareDocumentPosition(
+              document.querySelector('[aria-label="Board settings"]')!,
+            ) & Node.DOCUMENT_POSITION_FOLLOWING
+          ),
+      ),
+  ).toBe(true);
+  const wifi = settings.getByRole('button', { name: 'Wi-Fi', exact: true });
+  const firmware = settings.getByRole('button', { name: 'Firmware update', exact: true });
+  await expect(wifi).toHaveAttribute('aria-expanded', 'false');
+  await expect(firmware).toHaveAttribute('aria-expanded', 'false');
+  await wifi.focus();
+  await page.keyboard.press('Enter');
+  await firmware.focus();
+  await page.keyboard.press('Space');
+  await expect(wifi).toHaveAttribute('aria-expanded', 'true');
+  await expect(firmware).toHaveAttribute('aria-expanded', 'true');
+  await expect(settings.getByLabel('Wi-Fi password', { exact: true })).toBeVisible();
+  await expect(settings.getByLabel('OTA file')).toBeVisible();
+  await expect(settings.getByLabel('OTA file')).toHaveAttribute('accept', '.bin');
+  expect(
+    (await new AxeBuilder({ page }).include('[aria-label="Board settings"]').analyze()).violations,
+  ).toEqual([]);
+});
+
 test('status failure does not block streaming; acceptance is not execution and queue-full is not retried', async ({
   page,
   api,
@@ -57,6 +93,7 @@ test('status failure does not block streaming; acceptance is not execution and q
 
 test('connecting can be cancelled while requests are pending', async ({ page, api, appURL }) => {
   api.pending = true;
+
   await page.goto(appURL);
   const cancel = page.getByRole('button', { name: 'Cancel connection' });
   await expect(cancel).toHaveAttribute('aria-busy', 'true');

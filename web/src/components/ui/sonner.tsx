@@ -1,4 +1,5 @@
-import type { Component, ComponentProps } from 'solid-js';
+import type { Component } from 'solid-js';
+import type { ComponentProps } from '@solidjs/web';
 
 import { Toaster as Sonner } from 'solid-sonner';
 

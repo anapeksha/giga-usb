@@ -1,6 +1,9 @@
-import { createMutation } from '@tanstack/solid-query';
-import { createResource, createSignal, onCleanup, Show, Suspense } from 'solid-js';
+import { useMutation } from '@tanstack/solid-query';
+import { createSignal, onCleanup, Show } from 'solid-js';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ui/accordion';
 import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { Progress } from './ui/progress';
 import { createUpdateClient, type UpdateStatus } from '../lib/ota-update';
 
 export function FirmwareUpdate(props: {
@@ -13,8 +16,8 @@ export function FirmwareUpdate(props: {
   const [installing, setInstalling] = createSignal(false);
   const client = createUpdateClient(setStatus);
   let current: AbortController | undefined;
-  const [readStatus, { refetch }] = createResource(async () => status());
-  const operation = createMutation(() => ({
+  let disposed = false;
+  const operation = useMutation(() => ({
     networkMode: 'always',
     retry: false,
     mutationFn: async (action: 'status' | 'upload' | 'install' | 'cancel') => {
@@ -40,7 +43,6 @@ export function FirmwareUpdate(props: {
           await client.cancel(controller.signal);
           setNotice('Board confirmed cancellation.');
         }
-        await refetch();
       } finally {
         session.removeEventListener('abort', abort);
         if (current === controller) current = undefined;
@@ -53,83 +55,122 @@ export function FirmwareUpdate(props: {
       ),
   }));
   const disabled = () => !props.connected() || operation.isPending;
-  onCleanup(() => current?.abort());
+  const canInstall = () => {
+    const current = status();
+    return current !== undefined && client.canInstall(current);
+  };
+  const run = (action: 'status' | 'upload' | 'install' | 'cancel') => {
+    void operation.mutate(action).catch(() => undefined);
+  };
+  onCleanup(() => {
+    disposed = true;
+    current?.abort();
+  });
   return (
-    <details class="my-6 rounded-lg border p-4">
-      <summary class="cursor-pointer font-semibold">Firmware update</summary>
-      <p class="my-3 text-sm text-muted-foreground">
-        Upload a signed OTA file. USB host and forwarding stop during update.
-      </p>
-      <div class="flex flex-wrap items-center gap-3">
-        <Button disabled={disabled()} onClick={() => operation.mutate('status')}>
-          Check status
-        </Button>
-        <label class="text-sm">
-          OTA file{' '}
-          <input
-            type="file"
-            accept=".bin"
-            disabled={disabled()}
-            onChange={(event) => {
-              setFile(event.currentTarget.files?.[0]);
-              setNotice('');
-            }}
-          />
-        </label>
-        <Button disabled={disabled() || !file()} onClick={() => operation.mutate('upload')}>
-          Start upload
-        </Button>
-        <Button
-          disabled={disabled() || status()?.phase !== 'ready' || status()?.busy}
-          onClick={() => operation.mutate('install')}
-        >
-          Install and restart
-        </Button>
-        <Button
-          disabled={
-            !props.connected() ||
-            installing() ||
-            status()?.token == null ||
-            ['committing', 'armed', 'cancelled'].includes(status()?.phase ?? '')
-          }
-          onClick={() => {
-            current?.abort(new Error('Upload requests stopped; cancellation not yet confirmed.'));
-            // Finish the interrupted mutation before issuing the explicit cancel request.
-            void (async () => {
-              for (let turn = 0; operation.isPending && turn < 800; turn++)
-                await new Promise((resolve) => setTimeout(resolve, 10));
-              if (!operation.isPending && props.connected()) operation.mutate('cancel');
-            })();
-          }}
-        >
-          Cancel update
-        </Button>
-      </div>
-      <Suspense fallback={<p>Reading update status…</p>}>
-        <Show when={status() || readStatus()}>
-          {(s) => (
-            <div class="mt-3 text-sm">
-              <p>Current build: {s().build_id}</p>
-              <p>
-                Status: {s().phase}
-                {s().confirmed ? ' · boot confirmed' : ' · boot not confirmed'}
-              </p>
-              <p>
-                Progress: {s().offset} / {s().total} bytes
-              </p>
-              <Show when={s().total > 0}>
-                <progress aria-label="Update progress" value={s().offset} max={s().total} />
-              </Show>
-              <p>{s().message}</p>
-            </div>
-          )}
-        </Show>
-      </Suspense>
-      <Show when={notice()}>
-        <p role="status" class="mt-3 text-sm">
-          {notice()}
-        </p>
-      </Show>
-    </details>
+    <Accordion collapsible class="rounded-lg border px-4">
+      <AccordionItem value="firmware-update" class="border-0">
+        <AccordionTrigger>Firmware update</AccordionTrigger>
+        <AccordionContent>
+          <p class="my-3 text-sm text-muted-foreground">
+            Upload a signed OTA file. USB host and forwarding stop during update.
+          </p>
+          <div class="flex flex-wrap items-center gap-3">
+            <Button disabled={disabled()} onClick={() => run('status')}>
+              Check status
+            </Button>
+            <label class="grid w-full max-w-sm gap-2 text-sm">
+              OTA file{' '}
+              <Input
+                type="file"
+                accept=".bin"
+                disabled={disabled()}
+                onChange={(event) => {
+                  setFile(event.currentTarget.files?.[0]);
+                  setNotice('');
+                }}
+              />
+            </label>
+            <Button disabled={disabled() || !file()} onClick={() => run('upload')}>
+              Start upload
+            </Button>
+            <Button disabled={disabled() || !canInstall()} onClick={() => run('install')}>
+              Install and restart
+            </Button>
+            <Button
+              disabled={
+                !props.connected() ||
+                installing() ||
+                status()?.token == null ||
+                ['committing', 'armed', 'cancelled'].includes(status()?.phase ?? '')
+              }
+              onClick={() => {
+                const session = props.sessionAbortSignal();
+                current?.abort(
+                  new Error('Upload requests stopped; cancellation not yet confirmed.'),
+                );
+                // Finish the interrupted mutation before issuing the explicit cancel request.
+                void (async () => {
+                  for (
+                    let turn = 0;
+                    operation.isPending && !disposed && !session?.aborted && turn < 800;
+                    turn++
+                  )
+                    await new Promise((resolve) => setTimeout(resolve, 10));
+                  if (
+                    !disposed &&
+                    session &&
+                    !session.aborted &&
+                    props.sessionAbortSignal() === session &&
+                    !operation.isPending &&
+                    props.connected()
+                  )
+                    run('cancel');
+                })();
+              }}
+            >
+              Cancel update
+            </Button>
+          </div>
+          <Show when={operation.isPending && operation.variables === 'status'}>
+            <p role="status" class="mt-3 text-sm">
+              Reading update status…
+            </p>
+          </Show>
+          <Show when={status()}>
+            {(s) => (
+              <div class="mt-3 text-sm">
+                <p>Current build: {s().build_id}</p>
+                <p>
+                  Status: {s().phase}
+                  {s().confirmed ? ' · boot confirmed' : ' · boot not confirmed'}
+                </p>
+                <p>
+                  Progress: {s().offset} / {s().total} bytes
+                </p>
+                <Show when={s().total > 0}>
+                  <Progress
+                    aria-label="Update progress"
+                    value={s().offset}
+                    maxValue={s().total}
+                    class="my-2 max-w-md"
+                  />
+                </Show>
+                <p>{s().message}</p>
+              </div>
+            )}
+          </Show>
+          <Show when={!operation.isPending && status()?.phase === 'ready' && !canInstall()}>
+            <p role="status" class="mt-3 text-sm">
+              Update staged by another session. Cancel and upload again to install here.
+            </p>
+          </Show>
+          <Show when={notice()}>
+            <p role="status" class="mt-3 text-sm">
+              {notice()}
+            </p>
+          </Show>
+        </AccordionContent>
+      </AccordionItem>
+    </Accordion>
   );
 }

@@ -1,6 +1,7 @@
 // Source-copied from https://github.com/stefan-karger/solid-ui (registry/ui/checkbox.tsx).
-import type { JSX, ValidComponent } from 'solid-js';
-import { Match, splitProps, Switch } from 'solid-js';
+
+import type { JSX, ValidComponent } from '@solidjs/web';
+import { Match, omit, Switch } from 'solid-js';
 
 import * as CheckboxPrimitive from '@kobalte/core/checkbox';
 import type { PolymorphicProps } from '@kobalte/core/polymorphic';
@@ -15,11 +16,8 @@ type CheckboxRootProps<T extends ValidComponent = 'div'> = Omit<
 const Checkbox = <T extends ValidComponent = 'div'>(
   props: PolymorphicProps<T, CheckboxRootProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as CheckboxRootProps, [
-    'class',
-    'children',
-    'destructive',
-  ]);
+  const local = props as CheckboxRootProps;
+  const others = omit(local, 'class', 'children', 'destructive');
   return (
     <CheckboxPrimitive.Root
       class={cn('group relative flex items-center gap-2', local.class)}
