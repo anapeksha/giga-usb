@@ -53,7 +53,7 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
     },
     { defer: true },
   );
-  let viewport!: HTMLDivElement;
+  const [viewport, setViewport] = createSignal<HTMLDivElement | null>(null);
   let committedRows: ReturnType<typeof rows> = [];
   let anchor: { key: string; offset: number; record?: string; recordOffset?: number } | undefined;
   let revision = 0;
@@ -63,12 +63,13 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
     disposed = true;
   });
   const rememberAnchor = () => {
-    if (restoring || committedRows !== rows() || !viewport) return;
-    const offset = viewport.scrollTop;
+    const scrollElement = viewport();
+    if (restoring || committedRows !== rows() || !scrollElement) return;
+    const offset = scrollElement.scrollTop;
     const item = virtualizer.getVirtualItems().find((item) => item.end > offset);
     anchor = item ? { key: String(item.key), offset: offset - item.start } : undefined;
-    const top = viewport.getBoundingClientRect().top;
-    const record = [...viewport.querySelectorAll<HTMLElement>('[data-trace-record]')].find(
+    const top = scrollElement.getBoundingClientRect().top;
+    const record = [...scrollElement.querySelectorAll<HTMLElement>('[data-trace-record]')].find(
       (element) => element.getBoundingClientRect().bottom > top,
     );
     const row = record?.closest<HTMLElement>('[data-row-key]');
@@ -89,7 +90,7 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
     get count() {
       return rows().length;
     },
-    getScrollElement: () => viewport,
+    getScrollElement: viewport,
     get getItemKey() {
       // A new key function invalidates cached measurements even when the row count is unchanged.
       const staticRows = rows();
@@ -105,20 +106,23 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
   });
   let last: readonly [ReturnType<typeof rows>, string, VisibilityState] | undefined;
   createEffect(
-    () => [rows(), filterKey(), columnVisibility()] as const,
-    ([next, filter, visibility]) => {
+    () => [rows(), filterKey(), columnVisibility(), viewport()] as const,
+    ([next, filter, visibility, scrollElement]) => {
+      if (!scrollElement) return;
       const previous = last;
       const update = ++revision;
       const reset = previous !== undefined && previous[1] !== filter;
       const oldKeys = committedRows.map((row) => row.key);
       const saved = anchor;
-      const follow = !viewport || viewport.scrollTop <= 1;
+      const follow = scrollElement.scrollTop <= 1;
       restoring = true;
       queueMicrotask(() => {
         if (disposed || update !== revision) return;
         if (previous && previous[2] !== visibility) {
           virtualizer.measure();
-          for (const element of viewport.querySelectorAll<HTMLTableRowElement>('[data-row-key]'))
+          for (const element of scrollElement.querySelectorAll<HTMLTableRowElement>(
+            '[data-row-key]',
+          ))
             virtualizer.measureElement(element);
         }
         if (reset || follow || !next.length) {
@@ -144,15 +148,15 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
         requestAnimationFrame(() => {
           if (disposed || update !== revision) return;
           if (!reset && !follow && saved?.record) {
-            const record = [...viewport.querySelectorAll<HTMLElement>('[data-trace-record]')].find(
-              (element) => element.dataset.traceRecord === saved.record,
-            );
+            const record = [
+              ...scrollElement.querySelectorAll<HTMLElement>('[data-trace-record]'),
+            ].find((element) => element.dataset.traceRecord === saved.record);
             if (record) {
               const delta =
                 record.getBoundingClientRect().top -
-                viewport.getBoundingClientRect().top -
+                scrollElement.getBoundingClientRect().top -
                 (saved.recordOffset ?? 0);
-              virtualizer.scrollToOffset(viewport.scrollTop + delta);
+              virtualizer.scrollToOffset(scrollElement.scrollTop + delta);
             }
           }
           restoring = false;
@@ -198,7 +202,7 @@ export function TraceDataTable(props: { records: ProtocolRecord[]; resetKey: str
         </DropdownMenu>
       </div>
       <div
-        ref={viewport}
+        ref={setViewport}
         class="trace-scroll"
         style={{ height: 'min(520px, 65vh)', 'overflow-anchor': 'none' }}
         onScroll={rememberAnchor}

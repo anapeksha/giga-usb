@@ -16,16 +16,20 @@ export function createVirtualizer<TScroll extends Element, TItem extends Element
   >,
 ) {
   const [revision, setRevision] = createSignal(0);
-  const resolveOptions = () => ({
-    ...options,
-    observeElementRect,
-    observeElementOffset,
-    scrollToFn: elementScroll,
-    onChange: (instance: Virtualizer<TScroll, TItem>, sync: boolean) => {
-      setRevision((value) => value + 1);
-      untrack(() => options.onChange?.(instance, sync));
-    },
-  });
+  const resolveOptions = () => {
+    const scrollElement = options.getScrollElement();
+    return {
+      ...options,
+      getScrollElement: () => scrollElement,
+      observeElementRect,
+      observeElementOffset,
+      scrollToFn: elementScroll,
+      onChange: (instance: Virtualizer<TScroll, TItem>, sync: boolean) => {
+        setRevision((value) => value + 1);
+        untrack(() => options.onChange?.(instance, sync));
+      },
+    };
+  };
   const instance = untrack(() => new Virtualizer<TScroll, TItem>(resolveOptions()));
   onSettled(() => {
     const cleanup = instance._didMount();
