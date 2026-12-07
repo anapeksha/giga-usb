@@ -107,6 +107,17 @@ export function createUpdateClient(
 ) {
   let token: number | null = null;
   let candidate: OtaHeader | undefined;
+  let completed = false;
+  const canInstall = (s: UpdateStatus) =>
+    completed &&
+    candidate !== undefined &&
+    token !== null &&
+    s.token === token &&
+    s.phase === 'ready' &&
+    !s.busy &&
+    !s.cancel_requested &&
+    s.total === candidate.totalLength &&
+    s.offset === candidate.totalLength;
 
   const status = (signal: AbortSignal) =>
     bounded(signal, 8000, async (signal) => {
@@ -172,9 +183,15 @@ export function createUpdateClient(
     });
   return {
     status,
+    canInstall,
     async upload(file: Blob, signal: AbortSignal) {
+      completed = false;
+      candidate = undefined;
       candidate = await inspectOta(file);
-      return bounded(signal, 600000, async (signal) => {
+      const chunks = Math.ceil((file.size - 256) / 4096);
+      // Each POST has 8 seconds; each progress/phase wait has 120 seconds.
+      const uploadDeadline = (chunks + 2) * 8000 + (chunks + 3) * 120000;
+      return bounded(signal, uploadDeadline, async (signal) => {
         token = null;
         await post('authorize', signal);
         const authorized = await wait(
@@ -203,7 +220,17 @@ export function createUpdateClient(
           );
           offset = end;
         }
-        return wait(signal, (s) => s.phase === 'ready' && !s.busy && s.offset === file.size);
+        const ready = await wait(
+          signal,
+          (s) =>
+            s.phase === 'ready' &&
+            !s.busy &&
+            !s.cancel_requested &&
+            s.offset === file.size &&
+            s.total === file.size,
+        );
+        completed = true;
+        return ready;
       });
     },
     async cancel(signal: AbortSignal) {
@@ -215,6 +242,7 @@ export function createUpdateClient(
         )
       )
         throw new Error('Update cannot be cancelled in its current state. Check status.');
+      completed = false;
       const cancelToken = current.token;
       await post('cancel', signal, new Blob(), undefined, cancelToken);
       return wait(
@@ -232,8 +260,9 @@ export function createUpdateClient(
     async install(signal: AbortSignal) {
       if (!candidate) throw new Error('Upload an OTA file first');
       const ready = await status(signal);
-      if (ready.token !== token || ready.phase !== 'ready' || ready.busy)
-        throw new Error('Update is not ready');
+      if (!canInstall(ready)) throw new Error('Update is not ready');
+      const candidateBuildId = candidate.buildId;
+      completed = false;
       try {
         await post('commit', signal);
       } catch (error) {
@@ -260,7 +289,7 @@ export function createUpdateClient(
             if (s.phase === 'fault') throw new Error(s.message || 'Installation failed');
 
             if (
-              s.build_id === candidate!.buildId &&
+              s.build_id === candidateBuildId &&
               s.confirmed &&
               !['ready', 'committing', 'armed'].includes(s.phase)
             )

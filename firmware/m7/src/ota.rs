@@ -217,11 +217,7 @@ async fn begin(pulse: &HealthPulse<'_>, bytes: &[u8; 256]) -> Result<Upload, &'s
         .current
         .as_ref()
         .ok_or("current image unauthenticated")?;
-    // Hash-selected metadata cannot disambiguate two different dashboards for
-    // identical ACTIVE bytes. Such a package must change its firmware build ID.
-    if manifest.active_hash() == current.active_hash() {
-        return Err("candidate must have a distinct ACTIVE hash");
-    }
+    manifest.check_candidate(current)?;
     let mut allocation = [0; 32];
     assets
         .read(layout::ALLOCATION_ORIGIN, &mut allocation)
